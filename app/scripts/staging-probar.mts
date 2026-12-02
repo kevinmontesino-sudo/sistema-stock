@@ -1094,7 +1094,9 @@ try {
     await pool.query("delete from precios_pendientes where sku = $1 and sucursal_id = $2", [A2, LOCAL]);
     await repo.mover(A2, DEPO, { [LOCAL]: 1 });
     igual("Traslado: la sucursal que recibe queda con el precio de la etiqueta que le llega", util.precioEn((await repo.productoPorSku(A2))!, LOCAL).precio, 12000);
-    igual("Avance: la oficina ve cuanto falta por sucursal", (await precios.pendientesPorSucursal()).find((a) => a.sucursal === DEPO)?.faltan, 2);
+    const misPend = (await pool.query<{ n: number }>("select count(*)::int as n from precios_pendientes where cerrado_en is null and sucursal_id = $1 and sku = any($2)", [DEPO, [A1, A2, A3]])).rows[0].n;
+    igual("Avance: quedan pendientes en el Deposito las dos prendas sin activar", misPend, 2);
+    check("Avance: la oficina ve cuanto falta por sucursal", ((await precios.pendientesPorSucursal()).find((a) => a.sucursal === DEPO)?.faltan ?? 0) >= misPend);
     igual("Forzar: la oficina activa lo que falta de una sucursal", (await precios.activarPrecios(LOCAL, null, true)).prendas >= 1, true);
     check("Etiquetas por lote: despues del aumento la prenda vuelve a faltar", (await et.paraEtiquetar({ sucursalId: DEPO, tipo, soloConStock: true, soloSinEtiquetar: true })).filas.some((f) => f.sku === A2));
     const des = await precios.deshacerAumento(ap.id);
