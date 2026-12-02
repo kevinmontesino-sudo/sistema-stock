@@ -59,19 +59,20 @@ function ControlStock() {
 
   const alDia = datos?.sucursal === sucursal ? datos : null;
   const filas = alDia?.filas ?? [];
-  const pendientes = filas.filter((f) => f.cobraViejo !== null);
-  const conPrecioNuevo = filas.filter((f) => f.cobraViejo !== null || f.precioNuevo);
+  const pendientes = filas.filter((f) => f.pendiente);
+  const urgentes = pendientes.filter((f) => f.urgente).length;
+  const conPrecioNuevo = filas.filter((f) => f.pendiente || f.precioNuevo);
   const delModo = modo === "precios" ? conPrecioNuevo : filas;
   const categorias = [...new Map(delModo.map((f) => [f.tipo, f.categoria])).entries()];
   const deCategoria = delModo.filter((f) => !categoria || f.tipo === categoria);
   const visibles = deCategoria.filter((f) => ver === "todas" || (ver === "sin_contar" && f.contado === null) || (ver === "diferencia" && !!f.diferencia)
-    || (ver === "falta_imprimir" && f.precioNuevo) || (ver === "para_activar" && f.cobraViejo !== null && !f.precioNuevo));
+    || (ver === "falta_imprimir" && f.precioNuevo) || (ver === "para_activar" && f.pendiente && !f.precioNuevo));
   const paginas = Math.max(1, Math.ceil(visibles.length / POR_PAGINA));
   const pag = Math.min(pagina, paginas - 1);
   const contadas = deCategoria.filter((f) => f.contado !== null).length;
   const conDiferencia = deCategoria.filter((f) => f.diferencia);
   const porEtiquetar = deCategoria.filter((f) => f.precioNuevo);
-  const listas = deCategoria.filter((f) => f.cobraViejo !== null && !f.precioNuevo);
+  const listas = deCategoria.filter((f) => f.pendiente && !f.precioNuevo);
   const dias = Math.max(0, ...pendientes.map((f) => f.diasPendiente));
   const etiquetasFaltan = porEtiquetar.reduce((s, f) => s + f.faltanEtiquetas, 0);
   const cambiarModo = (m: Modo) => { setModo(m); setVer("todas"); setCategoria(""); setPagina(0); setCuantas({}); setMsg(null); };
@@ -206,7 +207,8 @@ function ControlStock() {
         {modo === "precios" && alDia && conPrecioNuevo.length === 0 && <p className="alerta" style={{ margin: 0 }}>No hay precios nuevos para actualizar en este local.</p>}
         {pendientes.length > 0 && (
           <p className={`alerta${dias >= 3 ? " mala" : ""}`} style={{ margin: 0 }}>
-            <strong>{pendientes.length} prenda(s) con precio nuevo sin activar</strong>{dias >= 3 ? ` hace ${dias} días` : ""}. {modo === "stock" ? <button className="chico" onClick={() => cambiarModo("precios")}>Ir a actualizar precios</button> : "Imprimí las etiquetas, pegalas y tocá «Ya las pegué». Hasta entonces acá se cobra el precio anterior."}
+            <strong>{pendientes.length} prenda(s) con precio nuevo sin activar</strong>{dias >= 3 ? ` hace ${dias} días` : ""}. {urgentes > 0 && <strong>{urgentes} urgente(s): la caja ya cobra distinto de la etiqueta. </strong>}
+            {modo === "stock" ? <button className="chico" onClick={() => cambiarModo("precios")}>Ir a actualizar precios</button> : "Imprimí las etiquetas, pegalas y tocá «Ya las pegué». Hasta entonces acá se cobra el precio anterior."}
           </p>
         )}
         {alDia && (
@@ -249,6 +251,7 @@ function ControlStock() {
                     </td>
                     <td className="der">{f.corregido ? <span className="aviso">corregido</span> : f.diferencia ? <><strong className="error">{f.diferencia > 0 ? "+" : ""}{f.diferencia}</strong> <button className="chico" disabled={ocupado} onClick={() => corregir([f.sku], 1)}>Corregir</button></> : f.contado === null ? "—" : "0"}</td>
                     <td>
+                      {f.urgente && <><span className="alerta mala" style={{ fontSize: 12, padding: "2px 6px" }}>Urgente: etiqueta mal, la caja ya cobra {pesos(f.precio)}</span><br /></>}
                       {modo === "precios" && f.precioNuevo && <><span className="alerta" style={{ fontSize: 12, padding: "2px 6px" }}>Faltan {f.faltanEtiquetas}</span><br /></>}
                       <span className="fila" style={{ gap: 6, whiteSpace: "nowrap" }}>
                         <input type="number" inputMode="numeric" min={0} max={999} style={{ width: 70 }} aria-label={`Etiquetas a imprimir de ${f.nombre}`}
@@ -256,7 +259,7 @@ function ControlStock() {
                           onFocus={(e) => e.currentTarget.select()} onWheel={(e) => e.currentTarget.blur()} />
                         <button className="chico" disabled={ocupado || aImprimir(f) === 0} onClick={() => etiquetar([{ fila: f, cantidad: aImprimir(f) }])}>Imprimir</button>
                       </span>
-                      {modo === "precios" && f.cobraViejo !== null && !f.precioNuevo && <button className="chico on" disabled={ocupado} onClick={() => activar([f])}>Ya las pegué</button>}
+                      {modo === "precios" && f.pendiente && !f.precioNuevo && <button className="chico on" disabled={ocupado} onClick={() => activar([f])}>Ya las pegué</button>}
                     </td>
                   </tr>
                 ))}

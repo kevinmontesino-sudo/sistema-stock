@@ -22,19 +22,21 @@ export type FilaControl = {
   cobraViejo: number | null; // precio que ESTA sucursal sigue cobrando hasta confirmar que pego las etiquetas nuevas
   preciosActuales: PrecioEtiqueta[]; // los de la etiqueta que corresponde HOY en esta sucursal (para reponer una perdida)
   diasPendiente: number;
+  pendiente: boolean; // cambio el precio y falta "Ya las pegue"
+  urgente: boolean;   // fue una correccion: la caja YA cobra el precio nuevo y la etiqueta puesta esta mal
 };
 
 export async function listarControl(sucursal: string) {
   sucOk(sucursal);
   const abierto = (await pool.query<{ id: number; creado_en: Date; creado_por: string }>(
     "select id::int as id, creado_en, creado_por from conteos where sucursal_id = $1 and cerrado_en is null", [sucursal])).rows[0];
-  const r = await pool.query<{ sku: string; tipo: string; categoria: string; nombre: string; precio: number; medios: PreciosMedio | null; stock: number; contado: number | null; sistema: number | null; corregido: boolean; cambio: boolean; impresas: number; viejo: number | null; mediosViejos: PreciosMedio | null; dias: number | null }>(
+  const r = await pool.query<{ sku: string; tipo: string; categoria: string; nombre: string; precio: number; medios: PreciosMedio | null; stock: number; contado: number | null; sistema: number | null; corregido: boolean; cambio: boolean; impresas: number; viejo: number | null; mediosViejos: PreciosMedio | null; dias: number | null; urgente: boolean | null }>(
     `with cambio as (${SQL_CAMBIO_PRECIO}),
      imp as (select e.sku, sum(e.cantidad)::int as n from etiquetas_impresas e join cambio c on c.sku = e.sku and e.creado_en >= c.t where e.sucursal_id = $1 group by e.sku)
      select p.sku, p.tipo, t.nombre as categoria, p.nombre, p.precio_lista as precio, p.precios_medio as medios,
        coalesce(s.cantidad, 0)::int as stock, ci.contado, ci.sistema, ci.corregido_en is not null as corregido,
        cambio.sku is not null as cambio, coalesce(imp.n, 0)::int as impresas,
-       pp.lista_vieja as viejo, pp.medios_viejos as "mediosViejos", floor(extract(epoch from now() - pp.creado_en) / 86400)::int as dias
+       case when pp.cobra_nuevo then null else pp.lista_vieja end as viejo, pp.medios_viejos as "mediosViejos", pp.cobra_nuevo as urgente, floor(extract(epoch from now() - pp.creado_en) / 86400)::int as dias
      from productos p
      join tipos t on t.codigo = p.tipo
      left join stock s on s.sku = p.sku and s.sucursal_id = $1
@@ -51,7 +53,7 @@ export async function listarControl(sucursal: string) {
     return {
       sku: x.sku, tipo: x.tipo, categoria: x.categoria, nombre: x.nombre, precio: x.precio, precios: preciosDe(x.precio, medios, x.medios),
       stock: x.stock, contado: x.contado, diferencia: x.contado === null ? null : x.corregido ? 0 : x.contado - (x.sistema ?? x.stock), corregido: x.corregido,
-      precioNuevo: faltan > 0, faltanEtiquetas: faltan, cobraViejo: x.viejo, diasPendiente: x.dias ?? 0,
+      precioNuevo: faltan > 0, faltanEtiquetas: faltan, cobraViejo: x.viejo, diasPendiente: x.dias ?? 0, pendiente: x.urgente !== null, urgente: x.urgente === true,
       preciosActuales: x.viejo === null ? preciosDe(x.precio, medios, x.medios) : preciosDe(x.viejo, medios, x.mediosViejos),
     };
   });
@@ -140,7 +142,7 @@ export async function terminar(sucursal: string) {
 export async function activar(sucursal: string, skus: string[]) {
   const pedidos = new Set(skus.map((s) => s.trim().toUpperCase()));
   const { filas } = await listarControl(sucursal);
-  const elegidas = filas.filter((f) => pedidos.has(f.sku) && f.cobraViejo !== null);
+  const elegidas = filas.filter((f) => pedidos.has(f.sku) && f.pendiente);
   if (!elegidas.length) return falla("Esas prendas no tienen un precio nuevo para activar.");
   const sinImprimir = elegidas.filter((f) => f.faltanEtiquetas > 0);
   if (sinImprimir.length) return falla(`Faltan imprimir etiquetas de: ${sinImprimir.slice(0, 5).map((f) => f.nombre).join(", ")}${sinImprimir.length > 5 ? "…" : ""}`);

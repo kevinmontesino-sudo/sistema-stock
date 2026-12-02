@@ -26,7 +26,7 @@ const SELECT_PRODUCTO = `
       where t.sku = p.sku and t.estado = 'en_camino' group by t.hasta) x), '{}'::jsonb) as "enCamino",
     coalesce(jsonb_object_agg(s.sucursal_id, s.cantidad) filter (where s.sucursal_id is not null), '{}'::jsonb) as stock,
     coalesce((select jsonb_object_agg(pp.sucursal_id, jsonb_build_object('precio', pp.lista_vieja, 'preciosMedio', pp.medios_viejos))
-      from precios_pendientes pp where pp.sku = p.sku and pp.cerrado_en is null), '{}'::jsonb) as viejos
+      from precios_pendientes pp where pp.sku = p.sku and pp.cerrado_en is null and not pp.cobra_nuevo), '{}'::jsonb) as viejos
   from productos p left join stock s on s.sku = p.sku`;
 
 type Fila = Omit<Producto, "creado" | "ultimoIngreso"> & { creado: Date; ultimoIngreso: Date | null };
@@ -998,8 +998,9 @@ export async function ventasDeHoy(sucursal: string) {
   return { filas: r.rows, ventas: n.rows[0].n };
 }
 
-// Cambia nombre y/o precio de una prenda. `reetiquetar` (lo normal): cada sucursal sigue cobrando el precio de su etiqueta hasta que
-// pega la nueva. `reetiquetar: false` es para corregir un error de carga: el precio corre enseguida en todos lados.
+// Cambia nombre y/o precio de una prenda. Si cambia el precio SIEMPRE se avisa a las sucursales que la tienen para reetiquetar.
+// `reetiquetar` (lo normal): cada sucursal sigue cobrando el precio de su etiqueta hasta que pega la nueva.
+// `reetiquetar: false` (correccion de un error): la caja cobra el precio nuevo enseguida.
 export async function editar(sku: string, a: { nombre: string; precio: number; reetiquetar?: boolean }) {
   const nombre = capitalizar(a.nombre);
   if (!nombre) falla("El nombre no puede quedar vacío");
@@ -1012,12 +1013,9 @@ export async function editar(sku: string, a: { nombre: string; precio: number; r
       if (p.precio === a.precio) return;
       // Producto unico: el efectivo cargado a mano se conserva (nunca por encima de la lista); los demas medios van a la lista.
       const mediosNuevos = p.preciosMedio ? Object.fromEntries(Object.entries(p.preciosMedio).map(([m, v]) => [m, m === "efectivo" ? Math.min(v, a.precio) : a.precio])) : null;
-      if (a.reetiquetar === false) {
-        await c.query("update productos set precio_lista = $2, precios_medio = $3 where sku = $1", [p.sku, a.precio, mediosNuevos ? JSON.stringify(mediosNuevos) : null]);
-        await c.query("update precios_pendientes set cerrado_en = now(), cerrado_por = $2, motivo = 'precio_a_mano' where sku = $1 and cerrado_en is null", [p.sku, usuarioEnCurso()?.nombre ?? "sistema"]);
-      } else {
-        await registrarCambio(c, [{ sku: p.sku, lista: p.precio, medios: p.preciosMedio, nueva: a.precio, mediosNuevos }], { modo: "precio", valor: a.precio, redondeo: 1, origen: "buscar" });
-      }
+      await registrarCambio(c, [{ sku: p.sku, lista: p.precio, medios: p.preciosMedio, nueva: a.precio, mediosNuevos }], { modo: "precio", valor: a.precio, redondeo: 1, origen: "buscar" });
+      // Correccion de un error: la caja cobra el precio nuevo YA, pero los locales que la tienen igual quedan avisados para reetiquetar.
+      if (a.reetiquetar === false) await c.query("update precios_pendientes set cobra_nuevo = true where sku = $1 and cerrado_en is null", [p.sku]);
     });
   } catch (e) {
     if ((e as { code?: string }).code === "23505") falla("Ya existe otro producto con ese mismo nombre y precio");

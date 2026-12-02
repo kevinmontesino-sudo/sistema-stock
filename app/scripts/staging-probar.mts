@@ -1119,6 +1119,17 @@ try {
     igual("Editar una prenda: los locales reetiquetan", util.precioEn((await repo.productoPorSku(A1))!, DEPO).precio, 10000);
     await repo.editar(A1, { nombre: "ZZ Subida", precio: 10500, reetiquetar: false });
     igual("Editar como correccion de error: corre enseguida", [(await repo.productoPorSku(A1))!.precio, util.precioEn((await repo.productoPorSku(A1))!, DEPO).precio], [10500, 10500]);
+    const urg = await fila(A1);
+    igual("Correccion de error: igual avisa para reetiquetar, marcada urgente", [urg.pendiente, urg.urgente, urg.cobraViejo, urg.precioNuevo], [true, true, null, true]);
+    check("Correccion de error: cuenta en el aviso de la sucursal", ((await precios.pendientesPorSucursal()).find((a) => a.sucursal === DEPO)?.urgentes ?? 0) >= 1);
+    await et.registrarEtiquetas("control", [{ sku: A1, sucursalId: DEPO, cantidad: urg.faltanEtiquetas }]);
+    await control.activar(DEPO, [A1]);
+    igual("Correccion de error: con 'Ya las pegue' se cierra el aviso", (await fila(A1)).pendiente, false);
+    await repo.editar(A1, { nombre: "ZZ Subida", precio: 10600, reetiquetar: false });
+    await repo.editar(A1, { nombre: "ZZ Subida", precio: 11600 });
+    const tras = await fila(A1);
+    igual("Aumento sobre una correccion sin reetiquetar: sigue cobrando el corregido hasta reetiquetar", [util.precioEn((await repo.productoPorSku(A1))!, DEPO).precio, tras.urgente, tras.cobraViejo], [10600, false, 10600]);
+    await repo.editar(A1, { nombre: "ZZ Subida", precio: 10500, reetiquetar: false });
     const antesRec = await stockDe(A1, DEPO);
     const rec = await repo.cargar({ categoria: cat, nombre: "ZZ Subida", precio: 16000, cantidad: 4, reparto: {}, actualizarSku: A1 });
     igual("Recarga con precio nuevo: mismo codigo, suma stock y actualiza el precio", [rec.sku, await stockDe(A1, DEPO), rec.precio, util.precioEn(rec, DEPO).precio], [A1, antesRec + 4, 16000, 10500]);

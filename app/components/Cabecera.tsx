@@ -48,11 +48,11 @@ export function Cabecera() {
     return () => { vivo = false; clearInterval(t); };
   }, [sucursal, pathname, router, recibe]);
 
-  const [aviso, setAviso] = useState<{ sucursal: string; faltan: number; dias: number } | null>(null);
+  const [aviso, setAviso] = useState<{ sucursal: string; faltan: number; dias: number; urgentes: number } | null>(null);
   useEffect(() => {
     if (!sesion?.permisos.includes("control_stock")) return;
     let vivo = true;
-    const cargar = () => avisoPrecios(sucursal).then((r) => { if (vivo && r.ok) setAviso(r.pendientes ?? { sucursal, faltan: 0, dias: 0 }); }).catch(() => {});
+    const cargar = () => avisoPrecios(sucursal).then((r) => { if (vivo && r.ok) setAviso(r.pendientes ?? { sucursal, faltan: 0, dias: 0, urgentes: 0 }); }).catch(() => {});
     cargar();
     const t = setInterval(cargar, 60000);
     return () => { vivo = false; clearInterval(t); };
@@ -118,8 +118,8 @@ export function Cabecera() {
 
       {aviso && aviso.sucursal === sucursal && aviso.faltan > 0 && pathname !== "/control-stock" && (
         <div className="avisos">
-          <div className={`aviso-envio ${aviso.dias >= 3 ? "atrasado" : ""}`}>
-            <span>🏷️ Tenés <strong>{prendas(aviso.faltan)}</strong> para etiquetar con precio nuevo{aviso.dias >= 1 ? ` · hace ${aviso.dias} ${aviso.dias === 1 ? "día" : "días"}` : ""}</span>
+          <div className={`aviso-envio ${aviso.dias >= 3 || aviso.urgentes > 0 ? "atrasado" : ""}`}>
+            <span>🏷️ Tenés <strong>{prendas(aviso.faltan)}</strong> para etiquetar con precio nuevo{aviso.urgentes > 0 ? ` · ${aviso.urgentes} urgente(s)` : ""}{aviso.dias >= 1 ? ` · hace ${aviso.dias} ${aviso.dias === 1 ? "día" : "días"}` : ""}</span>
             <Link href="/control-stock?modo=aumento" className="boton">Etiquetar ahora</Link>
           </div>
         </div>

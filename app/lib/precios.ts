@@ -107,10 +107,13 @@ export async function registrarCambio(c: PoolClient, items: Item[], meta: { modo
     await c.query("insert into cambio_precio_items (cambio_id, sku, lista_antes, lista_despues, medios_antes, medios_despues) values ($1, $2, $3, $4, $5, $6)",
       [id, x.sku, x.lista, x.nueva, x.medios ? JSON.stringify(x.medios) : null, x.mediosNuevos ? JSON.stringify(x.mediosNuevos) : null]);
     const sucs = donde.filter((d) => d.sku === x.sku).map((d) => d.suc);
-    // Si la sucursal ya tenia un pendiente, se queda con ESE precio viejo (es el de la etiqueta que sigue puesta).
+    // Si la sucursal ya tenia un pendiente, se queda con ESE precio viejo (es el de la etiqueta que sigue puesta). Salvo que venga de
+    // una correccion (cobra_nuevo): ahi la caja ya cobraba el corregido, y ese es el que sigue cobrando hasta que reetiquete.
     if (sucs.length) await c.query(
       `insert into precios_pendientes (cambio_id, sku, sucursal_id, lista_vieja, medios_viejos) select $1, $2, unnest($3::text[]), $4, $5
-       on conflict (sku, sucursal_id) where cerrado_en is null do nothing`, [id, x.sku, sucs, x.lista, x.medios ? JSON.stringify(x.medios) : null]);
+       on conflict (sku, sucursal_id) where cerrado_en is null do update
+       set cambio_id = excluded.cambio_id, lista_vieja = excluded.lista_vieja, medios_viejos = excluded.medios_viejos, cobra_nuevo = false
+       where precios_pendientes.cobra_nuevo`, [id, x.sku, sucs, x.lista, x.medios ? JSON.stringify(x.medios) : null]);
   }
   await cerrarLosQueCoinciden(c, items.map((x) => x.sku));
   await auditar("cambio_precios", { id, modo: meta.modo, valor: meta.valor, origen: meta.origen, prendas: items.length, items: items.slice(0, 100).map((x) => ({ sku: x.sku, antes: x.lista, despues: x.nueva })) }, { db: c });
@@ -181,8 +184,9 @@ export async function buscarParaPrecio(q: string, tipo: string) {
 
 // Cuanto falta reetiquetar en cada sucursal (para la oficina y el Deposito).
 export async function pendientesPorSucursal() {
-  const r = await pool.query<{ sucursal: string; faltan: number; dias: number }>(
-    `select sucursal_id as sucursal, count(*)::int as faltan, floor(extract(epoch from now() - min(creado_en)) / 86400)::int as dias
+  const r = await pool.query<{ sucursal: string; faltan: number; dias: number; urgentes: number }>(
+    `select sucursal_id as sucursal, count(*)::int as faltan, floor(extract(epoch from now() - min(creado_en)) / 86400)::int as dias,
+       count(*) filter (where cobra_nuevo)::int as urgentes
      from precios_pendientes where cerrado_en is null group by 1 order by 1`);
   return r.rows;
 }
