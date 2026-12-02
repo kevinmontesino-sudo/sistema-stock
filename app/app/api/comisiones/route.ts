@@ -20,7 +20,7 @@ export async function GET(req: Request) {
     const datos = await comisiones({ desde: q.get("desde"), hasta: q.get("hasta"), ganador: q.get("ganador") });
     return json({
       descripcion: "Comisiones por vendedor, por semana (domingo a sábado; la semana cierra el sábado).",
-      reglas: `Cada vendedor cobra ${empresa.comision.pct}% de lo cobrado en la semana; el que más vendió de su sucursal (o del total con ganador=total) cobra ${empresa.comision.pctGanador}% en lugar del ${empresa.comision.pct}%. Base: lo cobrado sin ventas anuladas ni cortesías, menos las notas de crédito de la semana. Empate: ganan los dos. Ventas sin vendedor no comisionan.`,
+      reglas: `Cada vendedor cobra ${empresa.comision.pct}% de lo cobrado en la semana; el que más vendió de su sucursal (o del total con ganador=total) cobra ${empresa.comision.pctGanador}% en lugar del ${empresa.comision.pct}%. Base: lo cobrado sin ventas anuladas ni cortesías, menos las notas de crédito de la semana. Empate: ganan los dos. Ventas sin vendedor no comisionan. Una venta compartida cuenta mitad para cada vendedor.`,
       uso: "GET /api/comisiones?desde=AAAA-MM-DD&hasta=AAAA-MM-DD&ganador=sucursal|total (sin fechas: últimas 4 semanas; el rango se completa a semanas enteras; máximo 120 días).",
       sucursales: empresa.sucursales.map((s) => ({ id: s.id, nombre: s.nombre })),
       generado: new Date().toISOString(),

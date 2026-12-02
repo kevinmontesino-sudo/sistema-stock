@@ -687,7 +687,7 @@ export async function vendedorActualizar(id: number, datos: { nombre: string; su
 // venta; salen en el ticket como REGALO). Tiene que haber al menos una prenda paga: no se puede regalar todo.
 export async function registrarVenta(sucursal: string, itemsPedidos: { sku: string; cant: number; origen?: string; faltante?: Faltante | null; promoManualId?: number | null }[], pagos: PagoEntrada[], clave?: string, especialPedido?: Especial, totalEsperado?: number,
   regalosPedidos: { sku: string; cant: number; origen?: string }[] = [], permitidos?: string[] | null, vendedorId?: number | null,
-  cuenta?: { clienteId: number; medio: string; autorizo?: string } | null) {
+  cuenta?: { clienteId: number; medio: string; autorizo?: string } | null, compartidoId?: number | null) {
   if (!esSucursal(sucursal)) falla("Sucursal inexistente");
   // Venta A CUENTA de un cliente mayorista (solo Deposito): el medio se acuerda al vender y el precio sale con ese medio; no entra plata a la caja
   // (queda como deuda del cliente en valor de lista). No se mezcla con notas de credito ni con pagos en partes.
@@ -721,6 +721,9 @@ export async function registrarVenta(sucursal: string, itemsPedidos: { sku: stri
       }
     }
     const vend = await vendedorDeVenta(c, vendedorId);
+    const otro = await vendedorDeVenta(c, compartidoId);
+    if (otro && (!vend || vend.id === otro.id)) falla("Para compartir la comisión elegí dos vendedores distintos.");
+    if (otro && cuenta) falla("Las ventas a cuenta no comparten comisión: comisiona el vendedor del cliente.");
     const cli = cuenta ? await prepararVentaACuenta(c, sucursal, cuenta.clienteId, cuenta.medio) : null;
     const mr = await c.query<MedioPago>('select id, nombre, ajuste_pct::float8 as "ajustePct" from medios_pago where activo');
     const prods: Producto[] = [];
@@ -824,6 +827,10 @@ export async function registrarVenta(sucursal: string, itemsPedidos: { sku: stri
         vend?.id ?? null, vend?.nombre ?? null, vend?.sucursalId ?? null, cli?.id ?? null, cli ? cuenta!.medio : null],
     );
     const ventaId = Number(v.rows[0].id);
+    // Comision compartida (mitad y mitad): el segundo vendedor queda aparte.
+    if (otro) await c.query(
+      "insert into venta_compartida (venta_id, vendedor_id, vendedor_nombre, vendedor_sucursal_id, asignado_por, usuario_id) values ($1, $2, $3, $4, $5, $6)",
+      [ventaId, otro.id, otro.nombre, otro.sucursalId, usuarioEnCurso()?.nombre ?? "sistema", usuarioEnCurso()?.id ?? null]);
     for (const p of calc.pagos) {
       const nota = p.medioId.startsWith("nota:") ? notas.get(p.medioId.slice(5)) : undefined;
       await c.query(

@@ -189,6 +189,7 @@ export async function cobrarVenta(
   regalos?: { sku: string; cant: number; origen?: string }[],
   vendedorId?: number | null,
   cuenta?: { clienteId: number; medio: string; autorizo?: string } | null,
+  compartidoId?: number | null,
 ) {
   return seguro("vender", async (u) => {
     // Venta A CUENTA de un cliente mayorista (solo Deposito): hace falta el permiso de cuentas; el servidor controla el local, el cliente, el medio y el limite.
@@ -212,6 +213,7 @@ export async function cobrarVenta(
       origenesStock(u.rol, u.sucursalId),
       Number.isInteger(vendedorId) && (vendedorId as number) > 0 ? (vendedorId as number) : null,
       cuenta ? { clienteId: ent(cuenta.clienteId), medio: txt(cuenta.medio), autorizo: txt(cuenta.autorizo).slice(0, 80) } : null,
+      Number.isInteger(compartidoId) && (compartidoId as number) > 0 ? (compartidoId as number) : null,
     );
     const { nueva: _nueva, ...datos } = venta;
     void _nueva;
@@ -557,8 +559,11 @@ export async function ventasSinVendedor(sucursal: string, dia: string, codigo?: 
     return { sucursal: s, ventas: await ventaVendedor.ventasParaVendedor(s, txt(dia), txt(codigo)), vendedores: (await repo.vendedoresParaCaja(s)).vendedores };
   });
 }
-export async function agregarVendedorAVentas(codigos: string[], vendedorId: number) {
-  return seguro("vender", async (u) => ventaVendedor.asignarVendedor(Array.isArray(codigos) ? codigos.map(txt) : [], ent(vendedorId), sucursalFija(u.rol, u.sucursalId)));
+export async function agregarVendedorAVentas(codigos: string[], vendedorId: number | null, compartidoId?: number | null) {
+  return seguro("vender", async (u) => ventaVendedor.asignarVendedor(Array.isArray(codigos) ? codigos.map(txt) : [], vendedorId ? ent(vendedorId) : null, sucursalFija(u.rol, u.sucursalId), compartidoId ? ent(compartidoId) : null));
+}
+export async function quitarComisionCompartida(codigo: string) {
+  return seguro("vender", async (u) => ventaVendedor.quitarCompartida(txt(codigo), sucursalFija(u.rol, u.sucursalId)));
 }
 
 // ---- Cambiar precios (Deposito y Oficina). A toda la ropa de una: solo un administrador. ----

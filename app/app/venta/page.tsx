@@ -99,6 +99,9 @@ export default function VentaPage() {
   // para que la comision de una venta nunca le caiga a quien no la hizo.
   const [vend, setVend] = useState<{ suc: string; lista: Vendedor[] } | null>(null);
   const [vendedorId, setVendedorId] = useState<number | null>(null);
+  // Comision compartida (mitad y mitad): se tilda y se eligen dos.
+  const [compartida, setCompartida] = useState(false);
+  const [vendedor2Id, setVendedor2Id] = useState<number | null>(null);
   const [verOtros, setVerOtros] = useState(false);
   const [sel, setSel] = useState(-1);
   const lineasRef = useRef<Linea[]>([]);
@@ -113,11 +116,18 @@ export default function VentaPage() {
       if (!vivo || !r.ok) return;
       setVend({ suc: sucursal, lista: r.vendedores });
       setVendedorId(null);
+      setVendedor2Id(null);
+      setCompartida(false);
       setVerOtros(false);
     });
     return () => { vivo = false; };
   }, [sucursal]);
-  const elegirVendedor = (id: number | null) => setVendedorId((actual) => (actual === id ? null : id));
+  function elegirVendedor(id: number | null) {
+    if (id !== null && id === vendedorId) { setVendedorId(vendedor2Id); setVendedor2Id(null); }
+    else if (id !== null && id === vendedor2Id) setVendedor2Id(null);
+    else if (!compartida || vendedorId === null) setVendedorId(id);
+    else setVendedor2Id(id);
+  }
   const vendedoresCaja = vend && vend.suc === sucursal ? vend : null;
 
   useEffect(() => {
@@ -414,9 +424,11 @@ export default function VentaPage() {
     if (vuelto !== null && vuelto < 0) return setAviso(`El cliente entrega menos de lo que falta en efectivo (${pesos(pagoEfectivo!.monto)})`);
     if (cliente && nota) return setAviso("Una venta a cuenta no se paga con nota de crédito: sacá la nota o elegí «venta normal».");
     if (cliente && superaLimite && autorizoCuenta.trim().length < 2) return setAviso(`${cliente.nombre} se pasa de su límite de deuda: anotá quién lo autorizó (su vendedor o Tomás).`);
+    if (compartida && !clienteCuenta && vendedorId !== null && vendedor2Id === null) return setAviso("Marcaste comisión compartida: elegí el segundo vendedor o destildala.");
+    const segundo = compartida && !clienteCuenta ? vendedor2Id : null;
     setCobrando(true);
     const cobradas = pagas.filter((l) => l.cant > 0);
-    const r = await cobrarVenta(sucursal, cobradas.map((l) => ({ sku: l.producto.sku, cant: l.cant, origen: l.origen, faltante: l.faltante ?? null, promoManualId: manualPromo(l)?.id ?? null })), pagos, `${claveCobro.current}-${hashTexto(JSON.stringify([sucursal, cobradas.map((l) => [l.producto.sku, l.cant, l.origen, l.faltante ?? null, manualPromo(l)?.id ?? null]), pagos, especial, calc.total, regalosCarrito, vendedorId]))}`, especial, calc.total, regalosCarrito, vendedorId, cliente && medioSel ? { clienteId: cliente.id, medio: medioSel, autorizo: superaLimite ? autorizoCuenta.trim() : undefined } : null);
+    const r = await cobrarVenta(sucursal, cobradas.map((l) => ({ sku: l.producto.sku, cant: l.cant, origen: l.origen, faltante: l.faltante ?? null, promoManualId: manualPromo(l)?.id ?? null })), pagos, `${claveCobro.current}-${hashTexto(JSON.stringify([sucursal, cobradas.map((l) => [l.producto.sku, l.cant, l.origen, l.faltante ?? null, manualPromo(l)?.id ?? null]), pagos, especial, calc.total, regalosCarrito, vendedorId, segundo]))}`, especial, calc.total, regalosCarrito, vendedorId, cliente && medioSel ? { clienteId: cliente.id, medio: medioSel, autorizo: superaLimite ? autorizoCuenta.trim() : undefined } : null, segundo);
     setCobrando(false);
     // Si fallo (por ejemplo, cambiaron las promos), se vuelven a pedir: la pantalla muestra el total nuevo.
     if (!r.ok) { setRecargaPromos((x) => x + 1); return setAviso(r.motivo); }
@@ -435,6 +447,8 @@ export default function VentaPage() {
     setClienteCuenta(null);
     setAutorizoCuenta("");
     setVendedorId(null);
+    setVendedor2Id(null);
+    setCompartida(false);
     setUltima({ ...r.venta, sucursal, plazoRegalo, recibido: pagoEfectivo && recibidoNum >= pagoEfectivo.monto ? recibidoNum : undefined });
     setImprimirComo(comoImprimir);
     setEsRegalo(false);
@@ -814,13 +828,15 @@ export default function VentaPage() {
         {vendedoresCaja && vendedoresCaja.lista.length > 0 && (() => {
           const propios = vendedoresCaja.lista.filter((v) => v.sucursalId === sucursal);
           const otros = vendedoresCaja.lista.filter((v) => v.sucursalId !== sucursal);
-          const elegidoOtro = otros.find((v) => v.id === vendedorId);
+          const marcado = (id: number) => id === vendedorId || (compartida && id === vendedor2Id);
+          const nombreDe = (id: number | null) => vendedoresCaja.lista.find((v) => v.id === id)?.nombre;
+          const elegidoOtro = otros.find((v) => marcado(v.id));
           return (
             <div className="vendedor-caja" style={{ margin: "8px 0" }}>
               <strong style={{ fontSize: 15 }}>¿Quién vendió?</strong> <span className="aviso">· si el cliente se atendió solo, dejalo sin elegir</span>
               <div className="fila" style={{ gap: 6, flexWrap: "wrap", marginTop: 6 }}>
                 {propios.map((v) => (
-                  <button key={v.id} type="button" className={vendedorId === v.id ? "principal chico" : "chico"} onClick={() => elegirVendedor(v.id)}>{v.nombre}</button>
+                  <button key={v.id} type="button" className={marcado(v.id) ? "principal chico" : "chico"} onClick={() => elegirVendedor(v.id)}>{v.nombre}</button>
                 ))}
                 {otros.length > 0 && (
                   <select value={elegidoOtro ? elegidoOtro.id : ""} onChange={(e) => e.target.value && elegirVendedor(Number(e.target.value))}
@@ -835,6 +851,14 @@ export default function VentaPage() {
                   </select>
                 )}
               </div>
+              {!cliente && (
+                <label className="fila" style={{ gap: 6, marginTop: 8, flexWrap: "nowrap", alignItems: "flex-start" }}>
+                  <input type="checkbox" style={{ flex: "none", marginTop: 3 }} checked={compartida} onChange={(e) => { setCompartida(e.target.checked); if (!e.target.checked) setVendedor2Id(null); }} />
+                  <span>Comisión compartida <span className="aviso">
+                    {!compartida ? "· mitad y mitad" : vendedorId !== null && vendedor2Id !== null ? `· ${nombreDe(vendedorId)} y ${nombreDe(vendedor2Id)}, mitad cada uno` : `· elegí ${vendedorId === null ? "los dos vendedores" : "el segundo vendedor"}`}
+                  </span></span>
+                </label>
+              )}
             </div>
           );
         })()}

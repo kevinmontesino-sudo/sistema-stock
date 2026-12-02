@@ -7,6 +7,7 @@ import { NO_ANULADA } from "./util";
 // Cada vendedor cobra comision.pct de lo que vendio en la semana; el que mas vendio de SU sucursal cobra comision.pctGanador en lugar de ese %.
 // Base = lo realmente cobrado (ventas.total) sin ventas anuladas (ni cortesias, que no se cobran), menos las notas de credito (devoluciones)
 // emitidas esa semana sobre ventas de ese vendedor. Los empates ganan los dos. Las ventas sin vendedor no comisionan.
+// Venta compartida (venta_compartida): mitad para cada uno, tanto de lo vendido como de lo devuelto (el peso impar queda para el primero).
 const TZ = "America/Argentina/Buenos_Aires";
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_DIAS = 120;
@@ -43,17 +44,24 @@ export async function comisiones(raw: { desde?: string | null; hasta?: string | 
   const inicioSemana = `(date_trunc('week', (X at time zone '${TZ}')::date + 1)::date - 1)`;
   const rango = (col: string) => `${col} >= ($1::date)::timestamp at time zone '${TZ}' and ${col} < ($2::date + 1)::timestamp at time zone '${TZ}'`;
 
+  // Una fila por vendedor de la venta: una sola, o dos si es compartida.
+  const partes = `left join venta_vendedor vv on vv.venta_id = v.id left join venta_compartida vc on vc.venta_id = v.id
+     cross join lateral (values
+       (coalesce(v.vendedor_id, vv.vendedor_id), coalesce(v.vendedor_nombre, vv.vendedor_nombre), coalesce(v.vendedor_sucursal_id, vv.vendedor_sucursal_id), true),
+       (case when coalesce(v.vendedor_id, vv.vendedor_id) is not null then vc.vendedor_id end, vc.vendedor_nombre, vc.vendedor_sucursal_id, false)
+     ) as p(vid, nombre, suc, primero)`;
+  const parte = (monto: string) => `case when vc.venta_id is null then ${monto} when p.primero then ${monto} - ${monto} / 2 else ${monto} / 2 end`;
   const ventas = await pool.query<{ semana: string; vid: number; nombre: string; suc: string; n: number; vendido: number }>(
-    `select ${inicioSemana.replace("X", "v.creado_en")}::text as semana, coalesce(v.vendedor_id, vv.vendedor_id)::int as vid, max(coalesce(v.vendedor_nombre, vv.vendedor_nombre)) as nombre, max(coalesce(v.vendedor_sucursal_id, vv.vendedor_sucursal_id)) as suc,
-       count(*)::int as n, sum(v.total)::float8 as vendido
-     from ventas v left join venta_vendedor vv on vv.venta_id = v.id where coalesce(v.vendedor_id, vv.vendedor_id) is not null and v.cliente_mayorista_id is null and ${NO_ANULADA} and ${rango("v.creado_en")} group by 1, 2`,
+    `select ${inicioSemana.replace("X", "v.creado_en")}::text as semana, p.vid::int as vid, max(p.nombre) as nombre, max(p.suc) as suc,
+       count(*)::int as n, sum(${parte("v.total")})::float8 as vendido
+     from ventas v ${partes} where p.vid is not null and v.cliente_mayorista_id is null and ${NO_ANULADA} and ${rango("v.creado_en")} group by 1, 2`,
     [desde, hasta],
   );
   const notas = await pool.query<{ semana: string; vid: number; nombre: string; suc: string; devuelto: number }>(
-    `select ${inicioSemana.replace("X", "n.creado_en")}::text as semana, coalesce(v.vendedor_id, vv.vendedor_id)::int as vid, max(coalesce(v.vendedor_nombre, vv.vendedor_nombre)) as nombre, max(coalesce(v.vendedor_sucursal_id, vv.vendedor_sucursal_id)) as suc,
-       sum(n.monto_inicial)::float8 as devuelto
-     from notas_credito n join ventas v on v.id = n.venta_id left join venta_vendedor vv on vv.venta_id = v.id
-     where coalesce(v.vendedor_id, vv.vendedor_id) is not null and ${rango("n.creado_en")} group by 1, 2`,
+    `select ${inicioSemana.replace("X", "n.creado_en")}::text as semana, p.vid::int as vid, max(p.nombre) as nombre, max(p.suc) as suc,
+       sum(${parte("n.monto_inicial")})::float8 as devuelto
+     from notas_credito n join ventas v on v.id = n.venta_id ${partes}
+     where p.vid is not null and ${rango("n.creado_en")} group by 1, 2`,
     [desde, hasta],
   );
 

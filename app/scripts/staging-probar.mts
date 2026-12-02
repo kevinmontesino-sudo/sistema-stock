@@ -1147,6 +1147,23 @@ try {
     igual("Comision: suma en la semana del vendedor", r.porVendedor.find((x) => x.vendedorId === vend)?.neto, vendida.total);
     const a = await pool.query("select 1 from auditoria where accion = 'comision_agregada' and detalle->>'venta' = $1", [vendida.codigo]);
     igual("Comision: queda en la auditoria", a.rowCount, 1);
+    const vend2 = (await pool.query<{ id: number }>("insert into vendedores (nombre, sucursal_id) values ($1, $2) returning id::int as id", [`ZZ Compartida ${sello}`, DEPO])).rows[0].id;
+    const netos = async () => { const x = await com.comisiones({}); return [vend, vend2].map((id) => x.porVendedor.find((y) => y.vendedorId === id)?.neto ?? 0); };
+    const mitad = Math.floor(vendida.total / 2);
+    await vv.asignarVendedor([vendida.codigo], null, DEPO, vend2);
+    igual("Compartida: mitad para cada uno y las dos suman el total", await netos(), [vendida.total - mitad, mitad]);
+    igual("Compartida: se ve en la lista", (await vv.ventasParaVendedor(DEPO, "", vendida.codigo))[0].compartido, `ZZ Compartida ${sello}`);
+    await debeFallar("Compartida: no se puede con la misma persona", () => vv.asignarVendedor([vendida.codigo], vend, DEPO, vend), /distintos/);
+    await debeFallar("Compartida: no con quien ya la tiene", () => vv.asignarVendedor([vendida.codigo], null, DEPO, vend), /ya es de/);
+    await vv.quitarCompartida(vendida.codigo, DEPO);
+    igual("Compartida: al quitarla vuelve todo al primero", await netos(), [vendida.total, 0]);
+    const paraVender = (await repo.cargar({ categoria: cat, nombre: "ZZ Compartida", precio: 9999, cantidad: 2, reparto: {} })).sku;
+    const enCaja = await repo.registrarVenta(DEPO, [{ sku: paraVender, cant: 1 }], [{ medioId: "transferencia", monto: null }], `zz-comp-${sello}`, undefined, undefined, [], null, vend, null, vend2);
+    const m2 = Math.floor(enCaja.total / 2);
+    igual("Compartida al cobrar: mitad para cada uno", await netos(), [vendida.total + enCaja.total - m2, m2]);
+    await debeFallar("Compartida al cobrar: el vendedor de la caja no se cambia", () => vv.asignarVendedor([enCaja.codigo], vend2, DEPO), /ya tiene vendedor/);
+    await debeFallar("Compartida al cobrar: hacen falta dos distintos", () => repo.registrarVenta(DEPO, [{ sku: paraVender, cant: 1 }], [{ medioId: "transferencia", monto: null }], `zz-comp2-${sello}`, undefined, undefined, [], null, vend, null, vend), /distintos/);
+    await pool.query("update vendedores set activo = false where id = $1", [vend2]);
     await pool.query("update vendedores set activo = false where id = $1", [vend]);
   });
 

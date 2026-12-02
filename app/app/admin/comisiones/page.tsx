@@ -33,7 +33,7 @@ export default function Comisiones() {
         <h1 className="text-2xl font-semibold">Comisiones</h1>
         <p className="text-sm text-neutral-600">
           {datos ? `${datos.parametros.pct}% de lo vendido en la semana; el que más vendió de su ${ganador === "sucursal" ? "sucursal" : "equipo (todas las sucursales)"} cobra ${datos.parametros.pctGanador}% en lugar del ${datos.parametros.pct}%. ` : ""}
-          La semana va de domingo a sábado y cierra el sábado. Se cuenta lo cobrado, sin ventas anuladas, menos las devoluciones (notas de crédito) de la semana. Las ventas sin vendedor no comisionan.
+          La semana va de domingo a sábado y cierra el sábado. Se cuenta lo cobrado, sin ventas anuladas, menos las devoluciones (notas de crédito) de la semana. Las ventas sin vendedor no comisionan. Una venta compartida cuenta mitad para cada uno.
         </p>
       </div>
       <div className="flex flex-wrap items-end gap-3 text-sm">
