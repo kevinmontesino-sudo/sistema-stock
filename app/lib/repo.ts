@@ -8,7 +8,7 @@ import { auditar } from "./seguridad/auditoria";
 import { anotarAnulacion, anotarVentaACuenta, cobrosCuentasDelDia, prepararVentaACuenta } from "./cuentas";
 import {
   capitalizar, nombreSucursal, normalizar, tipoDesdeNombre, totalReparto,
-  calcularPagos, mediosDelCarrito, NO_ANULADA, precioDeMedio, DIAS_DEVOLUCION, DIAS_DEVOLUCION_REGALO, ES_CODIGO_VENTA, type MedioPago, type NotaCredito, type VentaDevolvible, type VentaListada, type PagoEntrada, type Producto, type Reparto, type Tipo, type Traslado,
+  calcularPagos, precioEn, mediosDelCarrito, NO_ANULADA, precioDeMedio, DIAS_DEVOLUCION, DIAS_DEVOLUCION_REGALO, ES_CODIGO_VENTA, type MedioPago, type NotaCredito, type VentaDevolvible, type VentaListada, type PagoEntrada, type Producto, type Reparto, type Tipo, type Traslado,
 } from "./util";
 
 // Error esperado: se le muestra el mensaje al usuario.
@@ -23,7 +23,9 @@ const SELECT_PRODUCTO = `
     coalesce((select jsonb_object_agg(x.hasta, x.n) from (
       select t.hasta, sum(t.cantidad - t.cantidad_recibida)::int as n from traslados t
       where t.sku = p.sku and t.estado = 'en_camino' group by t.hasta) x), '{}'::jsonb) as "enCamino",
-    coalesce(jsonb_object_agg(s.sucursal_id, s.cantidad) filter (where s.sucursal_id is not null), '{}'::jsonb) as stock
+    coalesce(jsonb_object_agg(s.sucursal_id, s.cantidad) filter (where s.sucursal_id is not null), '{}'::jsonb) as stock,
+    coalesce((select jsonb_object_agg(pp.sucursal_id, jsonb_build_object('precio', pp.lista_vieja, 'preciosMedio', pp.medios_viejos))
+      from precios_pendientes pp where pp.sku = p.sku and pp.cerrado_en is null), '{}'::jsonb) as viejos
   from productos p left join stock s on s.sku = p.sku`;
 
 type Fila = Omit<Producto, "creado" | "ultimoIngreso"> & { creado: Date; ultimoIngreso: Date | null };
@@ -271,8 +273,9 @@ export async function retiroEmpresa(sucursal: string, itemsPedidos: { sku: strin
     let unidades = 0, valorLista = 0;
     const detalle: { sku: string; nombre: string; cant: number; precio: number; sucursal: string }[] = [];
     for (const i of items) {
-      const p = await productoPorSku(i.sku, c);
-      if (!p) return falla(`La prenda ${i.sku} ya no existe o fue dada de baja`);
+      const p0 = await productoPorSku(i.sku, c);
+      if (!p0) return falla(`La prenda ${i.sku} ya no existe o fue dada de baja`);
+      const p = precioEn(p0, i.origen || sucursal);
       const hay = await stockActual(c, p.sku, i.origen);
       if (hay < i.cant) falla(hay <= 0 ? `${p.nombre} no tiene stock en ${nombreSucursal(i.origen)}` : `De ${p.nombre} solo hay ${hay} en ${nombreSucursal(i.origen)}`);
       await sumarStock(c, p.sku, i.origen, -i.cant);
@@ -307,8 +310,9 @@ export async function compraEmpleado(sucursal: string, empleado: { id: number; n
     const lineas: { sku: string; nombre: string; cant: number; monto: number }[] = [];
     let n = 0;
     for (const i of items) {
-      const p = await productoPorSku(i.sku, c);
-      if (!p) return falla(`La prenda ${i.sku} ya no existe o fue dada de baja`);
+      const p0 = await productoPorSku(i.sku, c);
+      if (!p0) return falla(`La prenda ${i.sku} ya no existe o fue dada de baja`);
+      const p = precioEn(p0, i.origen || sucursal);
       const hay = await stockActual(c, p.sku, i.origen);
       if (hay < i.cant) falla(hay <= 0 ? `${p.nombre} no tiene stock en ${nombreSucursal(i.origen)}` : `De ${p.nombre} solo hay ${hay} en ${nombreSucursal(i.origen)}`);
       // Precio de empleado = Curva Plus (como una venta de Depósito con Curva Plus pagada en efectivo): lista -25%, y encima el precio de efectivo.
@@ -724,7 +728,7 @@ export async function registrarVenta(sucursal: string, itemsPedidos: { sku: stri
           ? `${p.nombre} no tiene stock en ${nombreSucursal(i.origen)}`
           : `De ${p.nombre} solo hay ${hay} en ${nombreSucursal(i.origen)}`);
       }
-      prods.push(p);
+      prods.push(precioEn(p, i.origen)); // se cobra el precio de la etiqueta que tiene la sucursal de donde sale
     }
     // Promos "a mano": el vendedor la toco en la fila de la prenda. El servidor controla que exista, que valga hoy en este local para ese producto
     // y con estos medios de pago; el renglon queda con el precio ya rebajado (precio_original guarda el de lista).
@@ -787,7 +791,7 @@ export async function registrarVenta(sucursal: string, itemsPedidos: { sku: stri
     }
     const total = calc.total;
     if (totalEsperado !== undefined && totalEsperado !== total) {
-      return falla(`Cambiaron las promos: el total ahora es $ ${total.toLocaleString("es-AR")} (la pantalla decía $ ${totalEsperado.toLocaleString("es-AR")}). Avisale al cliente y tocá Cobrar de nuevo.`);
+      return falla(`Cambiaron los precios o las promos (si no se corrige, quitá las prendas y escanealas de nuevo): el total ahora es $ ${total.toLocaleString("es-AR")} (la pantalla decía $ ${totalEsperado.toLocaleString("es-AR")}). Avisale al cliente y tocá Cobrar de nuevo.`);
     }
     const unico = calc.pagos.length === 1 ? calc.pagos[0] : null;
     const v = await c.query<{ id: number; codigo: string; creado_en: Date }>(
@@ -978,6 +982,10 @@ export async function editar(sku: string, a: { nombre: string; precio: number })
   if (!nombre) falla("El nombre no puede quedar vacío");
   if (!Number.isInteger(a.precio) || a.precio <= 0) falla("Ingresá un precio válido");
   try {
+    // Un precio cambiado a mano corre enseguida en todas las sucursales: se cierran los pendientes de reetiquetado de esa prenda.
+    await pool.query(
+      `update precios_pendientes set cerrado_en = now(), cerrado_por = $3, motivo = 'precio_a_mano'
+       where sku = $1 and cerrado_en is null and exists (select 1 from productos where sku = $1 and precio_lista <> $2)`, [sku, a.precio, usuarioEnCurso()?.nombre ?? "sistema"]);
     const r = await pool.query(
       "update productos set nombre = $2, nombre_norm = $3, precio_lista = $4, precios_medio = case when precios_medio is null then null else (select jsonb_object_agg(k, case when k = 'efectivo' then v else to_jsonb($4::int) end) from jsonb_each(precios_medio) e(k, v)) end where sku = $1 and activo",
       [sku, nombre, normalizar(nombre), a.precio],

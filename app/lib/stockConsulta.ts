@@ -1,6 +1,6 @@
 import { empresa } from "./empresa.config";
 import { ErrorNegocio, listar, listarMediosPago, listarTipos } from "./repo";
-import { precioDeMedio, type Producto } from "./util";
+import { precioDeMedio, precioEn, type Producto } from "./util";
 
 // Consulta de stock y precios (SOLO LECTURA): la usan la API /api/stock (llave "stock") y el MCP remoto. Mismas reglas en los dos.
 // Muestra unicamente: nombre, codigo, categoria, precio por medio de pago, foto y cantidad por local. Sin costos, ventas ni cajas.
@@ -46,7 +46,7 @@ export async function consultarStock(p: ParamsStock) {
   const encontrados = await listar({ q: texto, sku: sku || undefined, sucursalConStock: sucursal || undefined, limite: 200 });
   const filas = encontrados
     .filter((x) => !categoria || x.tipo === categoria)
-    .map((x) => aRespuesta(x, medios, sucursal))
+    .map((x) => aRespuesta(sucursal ? precioEn(x, sucursal) : x, medios, sucursal))
     .filter((x) => todos || sku || x.disponible);
   return { cantidad: Math.min(filas.length, limite), hayMas: filas.length > limite, prendas: filas.slice(0, limite) };
 }

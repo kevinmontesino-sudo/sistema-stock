@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { contarPrenda, corregirControl, datosControl, terminarControl } from "@/app/actions";
+import { activarPrecioNuevo, contarPrenda, corregirControl, datosControl, terminarControl } from "@/app/actions";
 import { useSesion } from "@/components/SesionContext";
 import { Etiqueta, type DatosEtiqueta } from "@/components/Etiqueta";
 import { empresa } from "@/lib/empresa.config";
@@ -49,12 +49,16 @@ export default function ControlStock() {
   const filas = alDia?.filas ?? [];
   const categorias = [...new Map(filas.map((f) => [f.tipo, f.categoria])).entries()];
   const deCategoria = filas.filter((f) => !categoria || f.tipo === categoria);
-  const visibles = deCategoria.filter((f) => ver === "todas" || (ver === "sin_contar" && f.contado === null) || (ver === "diferencia" && !!f.diferencia) || (ver === "etiqueta" && f.precioNuevo));
+  const visibles = deCategoria.filter((f) => ver === "todas" || (ver === "sin_contar" && f.contado === null) || (ver === "diferencia" && !!f.diferencia) || (ver === "etiqueta" && (f.precioNuevo || f.cobraViejo !== null)));
   const paginas = Math.max(1, Math.ceil(visibles.length / POR_PAGINA));
   const pag = Math.min(pagina, paginas - 1);
   const contadas = deCategoria.filter((f) => f.contado !== null).length;
   const conDiferencia = deCategoria.filter((f) => f.diferencia);
   const porEtiquetar = deCategoria.filter((f) => f.precioNuevo);
+  const listas = deCategoria.filter((f) => f.cobraViejo !== null && !f.precioNuevo);
+  const pendientes = filas.filter((f) => f.cobraViejo !== null);
+  const dias = Math.max(0, ...pendientes.map((f) => f.diasPendiente));
+  const vieja = deCategoria.filter((f) => f.precioNuevo || f.cobraViejo !== null);
   const etiquetasFaltan = porEtiquetar.reduce((s, f) => s + f.faltanEtiquetas, 0);
 
   function enFila(fn: () => Promise<void>) { cola.current = cola.current.then(fn, fn); }
@@ -90,6 +94,15 @@ export default function ControlStock() {
     setOcupado(false);
     if (!r.ok) return setMsg({ texto: r.motivo, mala: true });
     setMsg({ texto: `Stock corregido: ${r.corregidas} prenda(s)${r.sobran ? ` · +${r.sobran} que sobraban` : ""}${r.faltan ? ` · −${r.faltan} que faltaban` : ""}.${r.fallas.length ? " No se pudo: " + r.fallas.join(" · ") : ""}`, mala: r.fallas.length > 0 });
+    setVersion((v) => v + 1);
+  }
+
+  async function activar(lista: FilaControl[]) {
+    if (!window.confirm(`¿Ya pegaste las etiquetas nuevas de ${lista.length === 1 ? lista[0].nombre : `${lista.length} prendas`}?\n\nDesde ahora ${nombreSucursal(sucursal)} cobra el precio nuevo.`)) return;
+    setOcupado(true);
+    const r = await activarPrecioNuevo(sucursal, lista.map((f) => f.sku));
+    setOcupado(false);
+    setMsg(r.ok ? { texto: `Listo: ${r.prendas} prenda(s) ya se cobran con el precio nuevo.`, mala: false } : { texto: r.motivo, mala: true });
     setVersion((v) => v + 1);
   }
 
@@ -161,18 +174,24 @@ export default function ControlStock() {
         </form>
         {msg && <p className={`alerta${msg.mala ? " mala" : ""}`} role="status" style={{ margin: 0, fontSize: 16 }}>{msg.texto}</p>}
 
+        {pendientes.length > 0 && (
+          <p className={`alerta${dias >= 3 ? " mala" : ""}`} style={{ margin: 0 }}>
+            <strong>{pendientes.length} prenda(s) con precio nuevo sin activar</strong>{dias >= 3 ? ` hace ${dias} días` : ""}. Imprimí las etiquetas, pegalas y tocá «Ya las pegué». Hasta entonces acá se cobra el precio anterior.
+          </p>
+        )}
         {alDia && (
           <div className="tarjeta" style={{ display: "grid", gap: 8 }}>
             <strong>{contadas} de {deCategoria.length} prendas contadas{categoria ? " en esta categoría" : ""}</strong>
             <progress value={contadas} max={Math.max(1, deCategoria.length)} style={{ width: "100%" }} />
             <div className="fila" style={{ gap: 6, flexWrap: "wrap" }}>
-              {([["todas", `Todas (${deCategoria.length})`], ["sin_contar", `Sin contar (${deCategoria.length - contadas})`], ["diferencia", `Con diferencia (${conDiferencia.length})`], ["etiqueta", `Etiqueta vieja (${porEtiquetar.length})`]] as [Ver, string][]).map(([v, t]) => (
+              {([["todas", `Todas (${deCategoria.length})`], ["sin_contar", `Sin contar (${deCategoria.length - contadas})`], ["diferencia", `Con diferencia (${conDiferencia.length})`], ["etiqueta", `Precio nuevo (${vieja.length})`]] as [Ver, string][]).map(([v, t]) => (
                 <button key={v} className={`chico ${ver === v ? "on" : ""}`} onClick={() => { setVer(v); setPagina(0); }}>{t}</button>
               ))}
             </div>
             <div className="fila" style={{ gap: 8, flexWrap: "wrap" }}>
               {conDiferencia.length > 0 && <button className="principal" disabled={ocupado} onClick={() => corregir(conDiferencia.map((f) => f.sku), conDiferencia.length)}>Corregir stock ({conDiferencia.length})</button>}
               {etiquetasFaltan > 0 && <button className="principal" disabled={ocupado} onClick={() => etiquetar(porEtiquetar.map((fila) => ({ fila, cantidad: fila.faltanEtiquetas })))}>Imprimir las {etiquetasFaltan} etiquetas con precio nuevo{categoria ? " de esta categoría" : ""}</button>}
+              {listas.length > 0 && <button className="principal" disabled={ocupado} onClick={() => activar(listas)}>Ya las pegué: activar precio nuevo ({listas.length})</button>}
               {alDia.abierto && <button disabled={ocupado} onClick={terminar}>Terminar control</button>}
             </div>
             {alDia.abierto && <span className="aviso">Control empezado el {fechaCorta(alDia.abierto.desde)} por {alDia.abierto.por}.</span>}
@@ -187,7 +206,7 @@ export default function ControlStock() {
                 {visibles.slice(pag * POR_PAGINA, (pag + 1) * POR_PAGINA).map((f) => (
                   <tr key={f.sku} style={f.sku === ultima ? { background: "rgba(110,160,255,.18)" } : undefined}>
                     <td aria-label={f.contado === null ? "Sin contar" : f.diferencia ? "Con diferencia" : "Contada"}>{f.contado === null ? "⬜" : f.diferencia ? "⚠️" : "✅"}</td>
-                    <td><strong>{f.nombre}</strong><br /><span className="interno">{f.sku} · {pesos(f.precio)}</span></td>
+                    <td><strong>{f.nombre}</strong><br /><span className="interno">{f.sku} · {f.cobraViejo !== null ? <>cobra {pesos(f.cobraViejo)} · nuevo <strong>{pesos(f.precio)}</strong></> : pesos(f.precio)}</span></td>
                     <td className="der">{f.stock}</td>
                     <td className="der">
                       <input type="number" inputMode="numeric" min={0} style={{ width: 76 }} aria-label={`Contadas de ${f.nombre}`} value={editando[f.sku] ?? (f.contado === null ? "" : String(f.contado))}
@@ -200,6 +219,7 @@ export default function ControlStock() {
                     <td>
                       {f.precioNuevo && <><span className="alerta" style={{ fontSize: 12, padding: "2px 6px" }}>Etiqueta vieja</span><br /></>}
                       <button className="chico" disabled={ocupado || cuantasDe(f) === 0} onClick={() => etiquetar([{ fila: f, cantidad: f.precioNuevo ? f.faltanEtiquetas : cuantasDe(f) }])}>Imprimir {f.precioNuevo ? f.faltanEtiquetas : cuantasDe(f)}</button>
+                      {f.cobraViejo !== null && !f.precioNuevo && <button className="chico on" disabled={ocupado} onClick={() => activar([f])}>Ya las pegué</button>}
                     </td>
                   </tr>
                 ))}

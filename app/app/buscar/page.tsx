@@ -179,7 +179,7 @@ export default function Buscar() {
                   <td>{p.foto && <img src={p.foto} alt="" className="miniatura" />}</td>
                   <td className="mono">{p.sku}</td>
                   <td>{p.nombre} <span className="interno">· ing {fechaCorta(p.ultimoIngreso)}</span></td>
-                  <td>{pesos(p.precio)}</td>
+                  <td>{pesos(p.precio)}{Object.entries(p.viejos ?? {}).map(([suc, v]) => <div key={suc} className="interno">{nombreSucursal(suc)} todavía cobra {pesos(v.precio)}</div>)}</td>
                   {efectivo && <td>{pesos(precioDeMedio(p, efectivo))}</td>}
                   {empresa.sucursales.map((s) => (
                     <td key={s.id} className="der">

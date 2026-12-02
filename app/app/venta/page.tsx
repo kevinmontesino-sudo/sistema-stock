@@ -12,7 +12,7 @@ import { usePuede, useSesion } from "@/components/SesionContext";
 import { aplicaManual, automaticas, descripcionPromo, descuentoEspecial, esManualNxm, manualesDe, mediosParaPromo, mejorPromoConManuales, precioConManual, promosParaMedios, sugerenciaPromo, textoMedios, textoPromo, TOPE_PCT, valeConMedios, type Promo } from "@/lib/promos";
 import { useAutoTicket, useDebounced, useSucursal, useEscaner } from "@/lib/hooks";
 import {
-  calcularPagos, fmtMonto, mediosDelCarrito, ES_CODIGO_NOTA, ES_CODIGO_VENTA, montoNotaAplicable, nombreSucursal, pctTexto, pesos, precioMedio, soloDigitos,
+  calcularPagos, precioEn, fmtMonto, mediosDelCarrito, ES_CODIGO_NOTA, ES_CODIGO_VENTA, montoNotaAplicable, nombreSucursal, pctTexto, pesos, precioMedio, soloDigitos,
   type MedioPago, type NotaCredito, type PagoEntrada, type Producto,
 } from "@/lib/util";
 
@@ -319,7 +319,9 @@ export default function VentaPage() {
   useEscaner(agregar);
 
   // Lo que se cobra: cada renglon menos lo que va de regalo (mismo orden que `lineas`, puede quedar en 0).
-  const pagas = useMemo(() => lineas.map((l) => ({ ...l, cant: l.cant - Math.min(l.regalo ?? 0, l.cant) })), [lineas]);
+  // Cada renglon con el precio que se cobra segun de donde sale la prenda (si ahi todavia no reetiquetaron, el viejo).
+  const conPrecio = useMemo(() => lineas.map((l) => ({ ...l, producto: precioEn(l.producto, l.origen) })), [lineas]);
+  const pagas = useMemo(() => conPrecio.map((l) => ({ ...l, cant: l.cant - Math.min(l.regalo ?? 0, l.cant) })), [conPrecio]);
   const regalosCarrito = lineas.filter((l) => (l.regalo ?? 0) > 0).map((l) => ({ sku: l.producto.sku, cant: Math.min(l.regalo!, l.cant), origen: l.origen }));
   const unidadesRegalo = regalosCarrito.reduce((s, g) => s + g.cant, 0);
   const soloCortesia = lineas.length > 0 && unidadesRegalo > 0 && pagas.every((l) => l.cant === 0);
@@ -523,7 +525,7 @@ export default function VentaPage() {
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => { agregarProducto(p); setManual(""); setSel(-1); }}>
                 <span>{p.nombre} <small>· {p.sku}</small></span>
-                <span><strong>{pesos(p.precio)}</strong> <small>{sucursal === DEPOSITO ? origenesDe(sucursal, origenFijo).map((o) => `${p.stock[o] ?? 0} en ${nombreSucursal(o)}`).join(" · ") : `${p.stock[sucursal] ?? 0} acá`}</small></span>
+                <span><strong>{pesos(precioEn(p, origenesDe(sucursal, origenFijo)[0]).precio)}</strong> <small>{sucursal === DEPOSITO ? origenesDe(sucursal, origenFijo).map((o) => `${p.stock[o] ?? 0} en ${nombreSucursal(o)}`).join(" · ") : `${p.stock[sucursal] ?? 0} acá`}</small></span>
               </button>
             ))}
           </div>
@@ -569,7 +571,7 @@ export default function VentaPage() {
           <table className="carrito">
             <thead><tr><th></th><th>Prenda</th><th className="der">Cantidad</th><th className="der">Precio de lista</th><th></th></tr></thead>
             <tbody>
-              {lineas.map((f, idx) => (
+              {conPrecio.map((f, idx) => (
                 <tr key={claveLinea(f)} className={claveLinea(f) === ultimoSku ? "ultima" : ""}>
                   <td>{f.producto.foto && <img src={f.producto.foto} alt="" className="miniatura" />}</td>
                   <td>

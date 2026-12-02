@@ -540,6 +540,9 @@ export async function contarPrenda(sucursal: string, sku: string, d: { sumar?: n
 export async function corregirControl(sucursal: string, skus?: string[] | null) {
   return seguro("control_stock", async (u) => control.corregir(sucControl(u, sucursal), Array.isArray(skus) ? skus.slice(0, 2000).map(txt) : null));
 }
+export async function activarPrecioNuevo(sucursal: string, skus: string[]) {
+  return seguro("control_stock", async (u) => control.activar(sucControl(u, sucursal), Array.isArray(skus) ? skus.slice(0, 2000).map(txt) : []));
+}
 export async function terminarControl(sucursal: string) {
   return seguro("control_stock", async (u) => control.terminar(sucControl(u, sucursal)));
 }

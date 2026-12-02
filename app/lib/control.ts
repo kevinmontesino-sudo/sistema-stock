@@ -1,6 +1,7 @@
 import { pool, tx } from "./db";
 import { empresa } from "./empresa.config";
 import { SQL_CAMBIO_PRECIO } from "./etiquetasPendientes";
+import { activarPrecios } from "./precios";
 import { ajustarStock, ErrorNegocio, listarMediosPago, productoPorSku } from "./repo";
 import { auditar } from "./seguridad/auditoria";
 import { usuarioEnCurso } from "./seguridad/contexto";
@@ -18,25 +19,29 @@ export type FilaControl = {
   stock: number; contado: number | null; diferencia: number | null; corregido: boolean;
   precioNuevo: boolean; // cambio el precio y todavia no se reetiqueto todo
   faltanEtiquetas: number; // cuantas faltan imprimir despues del cambio de precio
+  cobraViejo: number | null; // precio que ESTA sucursal sigue cobrando hasta confirmar que pego las etiquetas nuevas
+  diasPendiente: number;
 };
 
 export async function listarControl(sucursal: string) {
   sucOk(sucursal);
   const abierto = (await pool.query<{ id: number; creado_en: Date; creado_por: string }>(
     "select id::int as id, creado_en, creado_por from conteos where sucursal_id = $1 and cerrado_en is null", [sucursal])).rows[0];
-  const r = await pool.query<{ sku: string; tipo: string; categoria: string; nombre: string; precio: number; medios: PreciosMedio | null; stock: number; contado: number | null; sistema: number | null; corregido: boolean; cambio: boolean; impresas: number }>(
+  const r = await pool.query<{ sku: string; tipo: string; categoria: string; nombre: string; precio: number; medios: PreciosMedio | null; stock: number; contado: number | null; sistema: number | null; corregido: boolean; cambio: boolean; impresas: number; viejo: number | null; dias: number | null }>(
     `with cambio as (${SQL_CAMBIO_PRECIO}),
      imp as (select e.sku, sum(e.cantidad)::int as n from etiquetas_impresas e join cambio c on c.sku = e.sku and e.creado_en >= c.t where e.sucursal_id = $1 group by e.sku)
      select p.sku, p.tipo, t.nombre as categoria, p.nombre, p.precio_lista as precio, p.precios_medio as medios,
        coalesce(s.cantidad, 0)::int as stock, ci.contado, ci.sistema, ci.corregido_en is not null as corregido,
-       cambio.sku is not null as cambio, coalesce(imp.n, 0)::int as impresas
+       cambio.sku is not null as cambio, coalesce(imp.n, 0)::int as impresas,
+       pp.lista_vieja as viejo, floor(extract(epoch from now() - pp.creado_en) / 86400)::int as dias
      from productos p
      join tipos t on t.codigo = p.tipo
      left join stock s on s.sku = p.sku and s.sucursal_id = $1
      left join conteo_items ci on ci.sku = p.sku and ci.conteo_id = $2
      left join cambio on cambio.sku = p.sku
      left join imp on imp.sku = p.sku
-     where p.activo and (coalesce(s.cantidad, 0) > 0 or ci.sku is not null)
+     left join precios_pendientes pp on pp.sku = p.sku and pp.sucursal_id = $1 and pp.cerrado_en is null
+     where p.activo and (coalesce(s.cantidad, 0) > 0 or ci.sku is not null or pp.sku is not null)
      order by lower(t.nombre), p.nombre_norm, p.sku`, [sucursal, abierto?.id ?? 0]);
   const medios = await listarMediosPago();
   const filas: FilaControl[] = r.rows.map((x) => {
@@ -45,7 +50,7 @@ export async function listarControl(sucursal: string) {
     return {
       sku: x.sku, tipo: x.tipo, categoria: x.categoria, nombre: x.nombre, precio: x.precio, precios: preciosDe(x.precio, medios, x.medios),
       stock: x.stock, contado: x.contado, diferencia: x.contado === null ? null : x.corregido ? 0 : x.contado - (x.sistema ?? x.stock), corregido: x.corregido,
-      precioNuevo: faltan > 0, faltanEtiquetas: faltan,
+      precioNuevo: faltan > 0, faltanEtiquetas: faltan, cobraViejo: x.viejo, diasPendiente: x.dias ?? 0,
     };
   });
   const historial = (await pool.query<{ id: number; creado: Date; cerrado: Date; cerrado_por: string; prendas: number; corregidas: number }>(
@@ -127,4 +132,15 @@ export async function terminar(sucursal: string) {
     await auditar("control_stock_terminado", { sucursal, conteo: r.rows[0].id, prendas: x.prendas, sinCorregir: x.sin_corregir }, { db: c });
     return { prendas: x.prendas, sinCorregir: x.sin_corregir };
   });
+}
+
+// "Ya las pegue": empieza a correr el precio nuevo en esta sucursal, solo para prendas con todas sus etiquetas ya impresas.
+export async function activar(sucursal: string, skus: string[]) {
+  const pedidos = new Set(skus.map((s) => s.trim().toUpperCase()));
+  const { filas } = await listarControl(sucursal);
+  const elegidas = filas.filter((f) => pedidos.has(f.sku) && f.cobraViejo !== null);
+  if (!elegidas.length) return falla("Esas prendas no tienen un precio nuevo para activar.");
+  const sinImprimir = elegidas.filter((f) => f.faltanEtiquetas > 0);
+  if (sinImprimir.length) return falla(`Faltan imprimir etiquetas de: ${sinImprimir.slice(0, 5).map((f) => f.nombre).join(", ")}${sinImprimir.length > 5 ? "…" : ""}`);
+  return activarPrecios(sucursal, elegidas.map((f) => f.sku), false);
 }

@@ -14,6 +14,13 @@ export type Producto = {
   enCamino: Record<string, number>;
   // Producto unico: precio por unidad cargado a mano para cada medio de pago (null = producto comun).
   preciosMedio: PreciosMedio | null;
+  // Sucursales donde todavia corre el precio viejo (aumento sin reetiquetar). `precio` es siempre el nuevo (el de las etiquetas que se imprimen).
+  viejos?: Record<string, { precio: number; preciosMedio: PreciosMedio | null }>;
+};
+// La prenda con el precio que se COBRA si sale de esa sucursal (el de la etiqueta que tiene puesta).
+export const precioEn = <T extends Producto>(p: T, sucursal: string): T => {
+  const v = p.viejos?.[sucursal];
+  return v ? { ...p, precio: v.precio, preciosMedio: v.preciosMedio } : p;
 };
 export type PreciosMedio = Record<string, number>;
 export type Traslado = {

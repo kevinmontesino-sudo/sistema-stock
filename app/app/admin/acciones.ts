@@ -315,12 +315,15 @@ export async function contarCajaFuerteAccion(sucursal: string, contado: number, 
 }
 
 // ---- Aumento de precios (solo administradores) ----
-const datosAumento = (pct: number, tipo: string, redondeo: number) => ({ pct: Number(pct), tipo: typeof tipo === "string" ? tipo : "", redondeo: Number(redondeo) });
-export async function vistaAumentoPrecios(pct: number, tipo: string, redondeo: number) {
-  return admin(async () => ({ vista: await precios.vistaAumento(datosAumento(pct, tipo, redondeo)) }));
+const datosAumento = (pct: number, tipo: string, redondeo: number, antesDe: string) => ({ pct: Number(pct), tipo: typeof tipo === "string" ? tipo : "", redondeo: Number(redondeo), antesDe: typeof antesDe === "string" ? antesDe : "" });
+export async function vistaAumentoPrecios(pct: number, tipo: string, redondeo: number, antesDe: string) {
+  return admin(async () => ({ vista: await precios.vistaAumento(datosAumento(pct, tipo, redondeo, antesDe)) }));
 }
-export async function aplicarAumentoPrecios(pct: number, tipo: string, redondeo: number, esperadas: number) {
-  return admin(async () => precios.aplicarAumento(datosAumento(pct, tipo, redondeo), Number(esperadas)));
+export async function aplicarAumentoPrecios(pct: number, tipo: string, redondeo: number, antesDe: string, esperadas: number) {
+  return admin(async () => precios.aplicarAumento(datosAumento(pct, tipo, redondeo, antesDe), Number(esperadas)));
+}
+export async function activarSucursalForzado(sucursal: string) {
+  return admin(async () => precios.activarPrecios(String(sucursal), null, true));
 }
 export async function deshacerAumentoPrecios(id: number) {
   return admin(async () => precios.deshacerAumento(Number(id)));

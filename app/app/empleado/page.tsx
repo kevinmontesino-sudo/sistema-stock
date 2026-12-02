@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { buscarProductos, comprarComoEmpleado, datosCompraEmpleado, obtenerMediosPago, obtenerProducto, reintentarFicha } from "@/app/actions";
 import { useDebounced, useEscaner, useSucursal } from "@/lib/hooks";
-import { nombreSucursal, pesos, precioDeMedio, type MedioPago, type Producto } from "@/lib/util";
+import { nombreSucursal, pesos, precioDeMedio, precioEn, type MedioPago, type Producto } from "@/lib/util";
 
 type Datos = Extract<Awaited<ReturnType<typeof datosCompraEmpleado>>, { ok: true }>;
 type Linea = { producto: Producto; cant: number };
@@ -46,7 +46,7 @@ export default function CompraEmpleado() {
     obtenerProducto(codigo).then((r) => (r.ok ? agregar(r.producto) : setMsg({ texto: r.motivo, mala: true })));
   });
 
-  const unitario = (p: Producto) => (efectivo ? precioDeMedio({ precio: p.precio, preciosMedio: p.preciosMedio }, efectivo) : p.precio);
+  const unitario = (original: Producto) => { const p = precioEn(original, sucursal); return efectivo ? precioDeMedio({ precio: p.precio, preciosMedio: p.preciosMedio }, efectivo) : p.precio; };
   const total = useMemo(() => lineas.reduce((s, l) => s + unitario(l.producto) * l.cant, 0), [lineas, efectivo]); // eslint-disable-line react-hooks/exhaustive-deps
   const emp = datos?.empleados.find((e) => String(e.id) === empleadoId);
   const porLocal = useMemo(() => {
