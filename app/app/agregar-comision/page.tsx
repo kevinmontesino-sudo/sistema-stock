@@ -56,27 +56,28 @@ export default function AgregarComision() {
     <div style={{ display: "grid", gap: 12 }}>
       <div>
         <h1>Agregar comisión · {nombreSucursal(sucursal)}</h1>
-        <p className="aviso" style={{ marginTop: -8 }}>Para las comisiones anotadas en papel: elegí el día, tildá las ventas y poné quién las vendió. Solo aparecen las que se cobraron <strong>sin vendedor</strong>.</p>
+        <p className="aviso" style={{ marginTop: -8 }}>Para las comisiones anotadas en papel: elegí el día (o buscá el ticket, la prenda o el monto), tildá las ventas y poné quién las vendió. Se pueden tildar las que se cobraron <strong>sin vendedor</strong>.</p>
       </div>
       <div className="fila" style={{ gap: 12, flexWrap: "wrap" }}>
         {elige && <select value={sucursal} onChange={(e) => setSucElegida(e.target.value)}>{empresa.sucursales.map((s) => <option key={s.id} value={s.id}>{s.nombre}</option>)}</select>}
         <label className="fila" style={{ gap: 6 }}>Día <input type="date" value={dia} max={hoy()} onChange={(e) => { setDia(e.target.value); setCodigo(""); setBuscado(""); setMsg(null); }} /></label>
-        <form className="fila" style={{ gap: 6 }} onSubmit={(e) => { e.preventDefault(); setBuscado(codigo.trim().toUpperCase()); setMsg(null); }}>
-          <input type="text" value={codigo} onChange={(e) => setCodigo(e.target.value)} placeholder="o el código del ticket (V…)" />
+        <form className="fila" style={{ gap: 6 }} onSubmit={(e) => { e.preventDefault(); setBuscado(codigo.trim()); setMsg(null); }}>
+          <input type="text" value={codigo} onChange={(e) => { setCodigo(e.target.value); if (!e.target.value) setBuscado(""); }} placeholder="Buscar: ticket, prenda o monto" style={{ minWidth: 240 }} />
           <button className="chico">Buscar</button>
+          {buscado && <button type="button" className="chico" onClick={() => { setCodigo(""); setBuscado(""); }}>Ver el día</button>}
         </form>
       </div>
       {msg && <p className={`alerta${msg.mala ? " mala" : ""}`} role="status" style={{ margin: 0 }}>{msg.texto}</p>}
       <div className="tarjeta" style={{ overflowX: "auto" }}>
-        {ventas.length === 0 ? <p className="aviso">No hay ventas sin vendedor {buscado ? "con ese código" : "ese día"}.</p> : (
+        {ventas.length === 0 ? <p className="aviso">{buscado ? `Ninguna venta de los últimos 90 días coincide con «${buscado}» en ${nombreSucursal(sucursal)}.` : `No hubo ventas ese día en ${nombreSucursal(sucursal)}. Probá otro día, otro local o buscá.`}</p> : (
           <table>
-            <thead><tr><th></th><th>Fecha</th><th>Ticket</th><th>Prendas</th><th className="der">Total</th><th>Agregado a</th></tr></thead>
+            <thead><tr><th></th><th>Fecha</th><th>Ticket</th><th>Prendas</th><th className="der">Total</th><th>Vendedor</th></tr></thead>
             <tbody>
               {ventas.map((v) => (
-                <tr key={v.codigo}>
-                  <td><input type="checkbox" aria-label={`Venta ${v.codigo}`} checked={!!elegidas[v.codigo]} onChange={(e) => setElegidas((m) => { const n = { ...m }; if (e.target.checked) n[v.codigo] = true; else delete n[v.codigo]; return n; })} /></td>
+                <tr key={v.codigo} style={v.libre ? undefined : { opacity: 0.55 }}>
+                  <td><input type="checkbox" aria-label={`Venta ${v.codigo}`} disabled={!v.libre} checked={!!elegidas[v.codigo]} onChange={(e) => setElegidas((m) => { const n = { ...m }; if (e.target.checked) n[v.codigo] = true; else delete n[v.codigo]; return n; })} /></td>
                   <td>{hora(v.fecha)}</td><td className="mono">{v.codigo}</td><td>{v.prendas}</td><td className="der">{pesos(v.total)}</td>
-                  <td>{v.vendedor ? <>{v.vendedor} <small className="aviso">(por {v.por})</small></> : "—"}</td>
+                  <td>{v.mayorista ? <span className="aviso">Mayorista: comisiona al pagar</span> : v.vendedor ? <>{v.vendedor} <small className="aviso">{v.por ? `(agregado por ${v.por})` : "(al cobrar)"}</small></> : <strong>Sin vendedor</strong>}</td>
                 </tr>
               ))}
             </tbody>

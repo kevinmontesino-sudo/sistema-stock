@@ -11,19 +11,25 @@ const falla: (m: string) => never = (m) => { throw new ErrorNegocio(m); };
 const TZ = "America/Argentina/Buenos_Aires";
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 
-export async function ventasParaVendedor(sucursal: string, dia: string, codigo?: string) {
+// Las ventas de un dia, o las que coinciden con la busqueda (ticket, prenda, codigo de prenda o total) en los ultimos 90 dias.
+// Se muestran todas; `libre` = se le puede poner (o corregir) el vendedor a mano.
+export async function ventasParaVendedor(sucursal: string, dia: string, busqueda?: string) {
   if (!empresa.sucursales.some((s) => s.id === sucursal)) falla("Elegí una sucursal.");
-  const cod = String(codigo ?? "").trim().toUpperCase();
-  if (!cod && !FECHA.test(dia)) falla("Elegí el día.");
-  const r = await pool.query<{ codigo: string; fecha: Date; total: number; prendas: string; vendedor: string | null; por: string | null }>(
+  const q = String(busqueda ?? "").trim().slice(0, 60).replace(/[%_\\]/g, "");
+  if (!q && !FECHA.test(dia)) falla("Elegí el día.");
+  const monto = /^\$?\s*\d{1,3}(\.?\d{3})*$/.test(q) ? Number(q.replace(/\D/g, "")) : null;
+  const r = await pool.query<{ codigo: string; fecha: Date; total: number; prendas: string; vendedor: string | null; por: string | null; libre: boolean; mayorista: boolean }>(
     `select v.codigo, v.creado_en as fecha, v.total,
        (select string_agg(i.cantidad || ' ' || i.nombre, ', ' order by i.id) from venta_items i where i.venta_id = v.id) as prendas,
-       vv.vendedor_nombre as vendedor, vv.asignado_por as por
+       coalesce(v.vendedor_nombre, vv.vendedor_nombre) as vendedor, vv.asignado_por as por,
+       v.vendedor_id is null and v.cliente_mayorista_id is null as libre, v.cliente_mayorista_id is not null as mayorista
      from ventas v left join venta_vendedor vv on vv.venta_id = v.id
-     where v.sucursal_id = $1 and v.vendedor_id is null and v.cliente_mayorista_id is null and ${NO_ANULADA}
-       and case when $3 <> '' then v.codigo = $3
-           else v.creado_en >= ($2::date)::timestamp at time zone '${TZ}' and v.creado_en < ($2::date + 1)::timestamp at time zone '${TZ}' end
-     order by v.creado_en`, [sucursal, cod ? "2000-01-01" : dia, cod]);
+     where v.sucursal_id = $1 and ${NO_ANULADA}
+       and case when $3 = '' then v.creado_en >= ($2::date)::timestamp at time zone '${TZ}' and v.creado_en < ($2::date + 1)::timestamp at time zone '${TZ}'
+           else v.creado_en >= now() - interval '90 days' and (
+             v.codigo ilike '%' || $3 || '%' or v.total = $4::int
+             or exists (select 1 from venta_items i where i.venta_id = v.id and (i.nombre ilike '%' || $3 || '%' or i.sku ilike '%' || $3 || '%'))) end
+     order by v.creado_en desc limit 200`, [sucursal, q ? "2000-01-01" : dia, q, monto]);
   return r.rows.map((x) => ({ ...x, fecha: x.fecha.toISOString() }));
 }
 
