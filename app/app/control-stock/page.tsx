@@ -12,7 +12,9 @@ import { fechaCorta, nombreSucursal, pesos } from "@/lib/util";
 
 // Control de stock del local: pickear (suma 1) o escribir cuantas hay, ver la diferencia, corregir el stock y reetiquetar.
 type Ok = Extract<Awaited<ReturnType<typeof datosControl>>, { ok: true }>;
-type Ver = "todas" | "sin_contar" | "diferencia" | "etiqueta";
+type Ver = "todas" | "sin_contar" | "diferencia" | "falta_imprimir" | "para_activar";
+// Dos trabajos distintos: solo controlar el stock (etiquetas al precio que se cobra hoy) o controlar y pasar a los precios nuevos.
+type Modo = "stock" | "precios";
 const ES_SKU = /^[a-z]{3}\d{6}$/i;
 const POR_PAGINA = 100;
 const TANDA = 300;
@@ -30,6 +32,8 @@ export default function ControlStock() {
   const [ultima, setUltima] = useState<string | null>(null);
   const [categoria, setCategoria] = useState("");
   const [ver, setVer] = useState<Ver>("todas");
+  const [modo, setModo] = useState<Modo>("stock");
+  const [cuantas, setCuantas] = useState<Record<string, string>>({}); // cuantas etiquetas imprimir de cada prenda (editable)
   const [pagina, setPagina] = useState(0);
   const [editando, setEditando] = useState<Record<string, string>>({});
   const [ocupado, setOcupado] = useState(false);
@@ -47,19 +51,22 @@ export default function ControlStock() {
 
   const alDia = datos?.sucursal === sucursal ? datos : null;
   const filas = alDia?.filas ?? [];
-  const categorias = [...new Map(filas.map((f) => [f.tipo, f.categoria])).entries()];
-  const deCategoria = filas.filter((f) => !categoria || f.tipo === categoria);
-  const visibles = deCategoria.filter((f) => ver === "todas" || (ver === "sin_contar" && f.contado === null) || (ver === "diferencia" && !!f.diferencia) || (ver === "etiqueta" && (f.precioNuevo || f.cobraViejo !== null)));
+  const pendientes = filas.filter((f) => f.cobraViejo !== null);
+  const conPrecioNuevo = filas.filter((f) => f.cobraViejo !== null || f.precioNuevo);
+  const delModo = modo === "precios" ? conPrecioNuevo : filas;
+  const categorias = [...new Map(delModo.map((f) => [f.tipo, f.categoria])).entries()];
+  const deCategoria = delModo.filter((f) => !categoria || f.tipo === categoria);
+  const visibles = deCategoria.filter((f) => ver === "todas" || (ver === "sin_contar" && f.contado === null) || (ver === "diferencia" && !!f.diferencia)
+    || (ver === "falta_imprimir" && f.precioNuevo) || (ver === "para_activar" && f.cobraViejo !== null && !f.precioNuevo));
   const paginas = Math.max(1, Math.ceil(visibles.length / POR_PAGINA));
   const pag = Math.min(pagina, paginas - 1);
   const contadas = deCategoria.filter((f) => f.contado !== null).length;
   const conDiferencia = deCategoria.filter((f) => f.diferencia);
   const porEtiquetar = deCategoria.filter((f) => f.precioNuevo);
   const listas = deCategoria.filter((f) => f.cobraViejo !== null && !f.precioNuevo);
-  const pendientes = filas.filter((f) => f.cobraViejo !== null);
   const dias = Math.max(0, ...pendientes.map((f) => f.diasPendiente));
-  const vieja = deCategoria.filter((f) => f.precioNuevo || f.cobraViejo !== null);
   const etiquetasFaltan = porEtiquetar.reduce((s, f) => s + f.faltanEtiquetas, 0);
+  const cambiarModo = (m: Modo) => { setModo(m); setVer("todas"); setCategoria(""); setPagina(0); setCuantas({}); setMsg(null); };
 
   function enFila(fn: () => Promise<void>) { cola.current = cola.current.then(fn, fn); }
 
@@ -116,12 +123,15 @@ export default function ControlStock() {
   }
 
   // Imprime en tandas y anota lo que va saliendo; si se corta, lo que falta sigue marcado en la lista.
+  // Modo "stock": sale el precio que se cobra hoy en el local (para reponer etiquetas perdidas). Modo "precios": sale el precio nuevo.
   async function etiquetar(lista: { fila: FilaControl; cantidad: number }[]) {
     const total = lista.reduce((s, x) => s + x.cantidad, 0);
     if (total === 0) return setMsg({ texto: "No hay etiquetas para imprimir.", mala: true });
     if (total > 100 && !window.confirm(`Vas a imprimir ${total} etiquetas. Revisá que haya rollo. ¿Imprimir?`)) return;
     setOcupado(true);
-    const todas = lista.flatMap(({ fila, cantidad }) => Array.from({ length: cantidad }, () => ({ sku: fila.sku, nombre: fila.nombre, precios: fila.precios, altoMm: altoEtiq })));
+    const todas = lista.flatMap(({ fila, cantidad }) => Array.from({ length: cantidad }, () => ({ sku: fila.sku, nombre: fila.nombre, precios: modo === "precios" ? fila.precios : fila.preciosActuales, altoMm: altoEtiq })));
+    // Una etiqueta con el precio viejo no cuenta como reetiquetado: no se anota.
+    const noCuenta = new Set(modo === "stock" ? lista.filter((x) => x.fila.cobraViejo !== null).map((x) => x.fila.sku) : []);
     let salieron = 0;
     try {
       for (let i = 0; i < todas.length; i += TANDA) {
@@ -135,7 +145,7 @@ export default function ControlStock() {
         } else await enviarEtiquetas(tanda, modoEtiq);
         salieron += tanda.length;
         const n = new Map<string, number>();
-        for (const t of tanda) n.set(t.sku, (n.get(t.sku) ?? 0) + 1);
+        for (const t of tanda) if (!noCuenta.has(t.sku)) n.set(t.sku, (n.get(t.sku) ?? 0) + 1);
         await anotarEtiquetas("control", [...n].map(([sku, cantidad]) => ({ sku, cantidad })), sucursal);
       }
       setMsg({ texto: `Listo: ${total} etiqueta(s) enviadas a la impresora. El stock no cambió.`, mala: false });
@@ -145,7 +155,13 @@ export default function ControlStock() {
     setOcupado(false);
     setVersion((v) => v + 1);
   }
-  const cuantasDe = (f: FilaControl) => f.contado ?? f.stock;
+  const sugeridas = (f: FilaControl) => (modo === "precios" && f.precioNuevo ? f.faltanEtiquetas : f.contado ?? f.stock);
+  const aImprimir = (f: FilaControl) => {
+    const v = cuantas[f.sku];
+    if (v === undefined) return sugeridas(f);
+    const n = parseInt(v);
+    return Number.isFinite(n) ? Math.min(999, Math.max(0, n)) : 0;
+  };
 
   return (
     <>
@@ -154,6 +170,11 @@ export default function ControlStock() {
           <h1>Control de stock · {nombreSucursal(sucursal)}</h1>
           <p className="aviso" style={{ marginTop: -8 }}>Pickeá cada prenda (o escribí cuántas hay). Podés ir por categoría y dejarlo a medias: queda guardado. «Corregir» pasa lo contado al stock. Lo que no contás no se toca.</p>
         </div>
+        <div className="fila" style={{ gap: 8, flexWrap: "wrap" }}>
+          <button className={modo === "stock" ? "principal" : ""} onClick={() => cambiarModo("stock")}>Solo control de stock</button>
+          <button className={modo === "precios" ? "principal" : ""} onClick={() => cambiarModo("precios")}>Control de stock + precios nuevos{conPrecioNuevo.length ? ` (${conPrecioNuevo.length})` : ""}</button>
+        </div>
+        <span className="aviso">{modo === "stock" ? "Contás, corregís el stock y reponés las etiquetas que se perdieron (salen con el precio que se cobra hoy)." : "Solo las prendas que cambiaron de precio: contás, imprimís las etiquetas nuevas, las pegás y activás el precio."}</span>
         <div className="fila" style={{ gap: 12, flexWrap: "wrap" }}>
           {elige && (
             <select value={sucursal} onChange={(e) => { setSucElegida(e.target.value); setMsg(null); setPagina(0); }}>
@@ -174,9 +195,10 @@ export default function ControlStock() {
         </form>
         {msg && <p className={`alerta${msg.mala ? " mala" : ""}`} role="status" style={{ margin: 0, fontSize: 16 }}>{msg.texto}</p>}
 
+        {modo === "precios" && alDia && conPrecioNuevo.length === 0 && <p className="alerta" style={{ margin: 0 }}>No hay precios nuevos para actualizar en este local.</p>}
         {pendientes.length > 0 && (
           <p className={`alerta${dias >= 3 ? " mala" : ""}`} style={{ margin: 0 }}>
-            <strong>{pendientes.length} prenda(s) con precio nuevo sin activar</strong>{dias >= 3 ? ` hace ${dias} días` : ""}. Imprimí las etiquetas, pegalas y tocá «Ya las pegué». Hasta entonces acá se cobra el precio anterior.
+            <strong>{pendientes.length} prenda(s) con precio nuevo sin activar</strong>{dias >= 3 ? ` hace ${dias} días` : ""}. {modo === "stock" ? <button className="chico" onClick={() => cambiarModo("precios")}>Ir a actualizar precios</button> : "Imprimí las etiquetas, pegalas y tocá «Ya las pegué». Hasta entonces acá se cobra el precio anterior."}
           </p>
         )}
         {alDia && (
@@ -184,14 +206,15 @@ export default function ControlStock() {
             <strong>{contadas} de {deCategoria.length} prendas contadas{categoria ? " en esta categoría" : ""}</strong>
             <progress value={contadas} max={Math.max(1, deCategoria.length)} style={{ width: "100%" }} />
             <div className="fila" style={{ gap: 6, flexWrap: "wrap" }}>
-              {([["todas", `Todas (${deCategoria.length})`], ["sin_contar", `Sin contar (${deCategoria.length - contadas})`], ["diferencia", `Con diferencia (${conDiferencia.length})`], ["etiqueta", `Precio nuevo (${vieja.length})`]] as [Ver, string][]).map(([v, t]) => (
+              {([["todas", `Todas (${deCategoria.length})`], ["sin_contar", `Sin contar (${deCategoria.length - contadas})`], ["diferencia", `Con diferencia (${conDiferencia.length})`],
+                ...(modo === "precios" ? [["falta_imprimir", `Falta imprimir (${porEtiquetar.length})`], ["para_activar", `Listas para activar (${listas.length})`]] : [])] as [Ver, string][]).map(([v, t]) => (
                 <button key={v} className={`chico ${ver === v ? "on" : ""}`} onClick={() => { setVer(v); setPagina(0); }}>{t}</button>
               ))}
             </div>
             <div className="fila" style={{ gap: 8, flexWrap: "wrap" }}>
               {conDiferencia.length > 0 && <button className="principal" disabled={ocupado} onClick={() => corregir(conDiferencia.map((f) => f.sku), conDiferencia.length)}>Corregir stock ({conDiferencia.length})</button>}
-              {etiquetasFaltan > 0 && <button className="principal" disabled={ocupado} onClick={() => etiquetar(porEtiquetar.map((fila) => ({ fila, cantidad: fila.faltanEtiquetas })))}>Imprimir las {etiquetasFaltan} etiquetas con precio nuevo{categoria ? " de esta categoría" : ""}</button>}
-              {listas.length > 0 && <button className="principal" disabled={ocupado} onClick={() => activar(listas)}>Ya las pegué: activar precio nuevo ({listas.length})</button>}
+              {modo === "precios" && etiquetasFaltan > 0 && <button className="principal" disabled={ocupado} onClick={() => etiquetar(porEtiquetar.map((fila) => ({ fila, cantidad: fila.faltanEtiquetas })))}>Imprimir las {etiquetasFaltan} etiquetas con precio nuevo{categoria ? " de esta categoría" : ""}</button>}
+              {modo === "precios" && listas.length > 0 && <button className="principal" disabled={ocupado} onClick={() => activar(listas)}>Ya las pegué: activar precio nuevo ({listas.length})</button>}
               {alDia.abierto && <button disabled={ocupado} onClick={terminar}>Terminar control</button>}
             </div>
             {alDia.abierto && <span className="aviso">Control empezado el {fechaCorta(alDia.abierto.desde)} por {alDia.abierto.por}.</span>}
@@ -201,12 +224,12 @@ export default function ControlStock() {
         <div className="tarjeta" style={{ overflowX: "auto" }}>
           {!alDia ? <p className="aviso">Cargando…</p> : visibles.length === 0 ? <p className="aviso">No hay prendas con este filtro.</p> : (
             <table>
-              <thead><tr><th></th><th>Prenda</th><th className="der">Sistema</th><th className="der">Contadas</th><th className="der">Diferencia</th><th>Etiquetas</th></tr></thead>
+              <thead><tr><th></th><th>Prenda</th><th className="der">Sistema</th><th className="der">¿Cuántas tengo?</th><th className="der">Diferencia</th><th>Etiquetas a imprimir</th></tr></thead>
               <tbody>
                 {visibles.slice(pag * POR_PAGINA, (pag + 1) * POR_PAGINA).map((f) => (
                   <tr key={f.sku} style={f.sku === ultima ? { background: "rgba(110,160,255,.18)" } : undefined}>
                     <td aria-label={f.contado === null ? "Sin contar" : f.diferencia ? "Con diferencia" : "Contada"}>{f.contado === null ? "⬜" : f.diferencia ? "⚠️" : "✅"}</td>
-                    <td><strong>{f.nombre}</strong><br /><span className="interno">{f.sku} · {f.cobraViejo !== null ? <>cobra {pesos(f.cobraViejo)} · nuevo <strong>{pesos(f.precio)}</strong></> : pesos(f.precio)}</span></td>
+                    <td><strong>{f.nombre}</strong><br /><span className="interno">{f.sku} · {f.cobraViejo === null ? pesos(f.precio) : modo === "stock" ? pesos(f.cobraViejo) : <>cobra {pesos(f.cobraViejo)} · nuevo <strong>{pesos(f.precio)}</strong></>}</span></td>
                     <td className="der">{f.stock}</td>
                     <td className="der">
                       <input type="number" inputMode="numeric" min={0} style={{ width: 76 }} aria-label={`Contadas de ${f.nombre}`} value={editando[f.sku] ?? (f.contado === null ? "" : String(f.contado))}
@@ -214,12 +237,18 @@ export default function ControlStock() {
                         onBlur={() => { if (editando[f.sku] !== undefined) fijar(f.sku, editando[f.sku]); }}
                         onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
                       {f.contado === null && <button className="chico" onClick={() => fijar(f.sku, String(f.stock))} title="Hay las que dice el sistema">✓ {f.stock}</button>}
+                      {f.contado !== null && !f.corregido && <button className="chico" onClick={() => fijar(f.sku, "")} title="Borrar lo contado (lo anotaste mal)">✕</button>}
                     </td>
                     <td className="der">{f.corregido ? <span className="aviso">corregido</span> : f.diferencia ? <><strong className="error">{f.diferencia > 0 ? "+" : ""}{f.diferencia}</strong> <button className="chico" disabled={ocupado} onClick={() => corregir([f.sku], 1)}>Corregir</button></> : f.contado === null ? "—" : "0"}</td>
                     <td>
-                      {f.precioNuevo && <><span className="alerta" style={{ fontSize: 12, padding: "2px 6px" }}>Etiqueta vieja</span><br /></>}
-                      <button className="chico" disabled={ocupado || cuantasDe(f) === 0} onClick={() => etiquetar([{ fila: f, cantidad: f.precioNuevo ? f.faltanEtiquetas : cuantasDe(f) }])}>Imprimir {f.precioNuevo ? f.faltanEtiquetas : cuantasDe(f)}</button>
-                      {f.cobraViejo !== null && !f.precioNuevo && <button className="chico on" disabled={ocupado} onClick={() => activar([f])}>Ya las pegué</button>}
+                      {modo === "precios" && f.precioNuevo && <><span className="alerta" style={{ fontSize: 12, padding: "2px 6px" }}>Faltan {f.faltanEtiquetas}</span><br /></>}
+                      <span className="fila" style={{ gap: 6, whiteSpace: "nowrap" }}>
+                        <input type="number" inputMode="numeric" min={0} max={999} style={{ width: 70 }} aria-label={`Etiquetas a imprimir de ${f.nombre}`}
+                          value={cuantas[f.sku] ?? String(sugeridas(f))} onChange={(e) => setCuantas((c) => ({ ...c, [f.sku]: e.target.value }))}
+                          onFocus={(e) => e.currentTarget.select()} onWheel={(e) => e.currentTarget.blur()} />
+                        <button className="chico" disabled={ocupado || aImprimir(f) === 0} onClick={() => etiquetar([{ fila: f, cantidad: aImprimir(f) }])}>Imprimir</button>
+                      </span>
+                      {modo === "precios" && f.cobraViejo !== null && !f.precioNuevo && <button className="chico on" disabled={ocupado} onClick={() => activar([f])}>Ya las pegué</button>}
                     </td>
                   </tr>
                 ))}
