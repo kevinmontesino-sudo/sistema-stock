@@ -7,7 +7,7 @@ import { pool } from "../db";
 export const PREFIJO_TOKEN = "xmp_";
 export const huellaToken = (t: string) => createHash("sha256").update(t).digest("hex");
 
-export type Alcance = "informes" | "promos" | "stock";
+export type Alcance = "informes" | "promos" | "stock" | "precios";
 export async function crearToken(nombre: string, dias: number, creadoPor: number, alcance: Alcance = "informes") {
   const token = PREFIJO_TOKEN + randomBytes(32).toString("base64url");
   const r = await pool.query<{ id: number; vence: Date }>(

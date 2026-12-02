@@ -11,7 +11,6 @@ import { empresa } from "@/lib/empresa.config";
 import { panelCompleto, validarParams } from "@/lib/informes";
 import { crearToken } from "@/lib/seguridad/token";
 import { listarConexiones, revocarConexion } from "@/lib/oauth";
-import * as precios from "@/lib/precios";
 import { crearPromo, desactivarPromo, descuentosEspeciales, listarPromos, type PromoNueva } from "@/lib/promosAdmin";
 import { listarTipos, retirosEmpresa } from "@/lib/repo";
 import * as repo from "@/lib/repo";
@@ -191,7 +190,7 @@ export async function crearTokenApi(a: { nombre: string; dias: number; alcance?:
     const nombre = txt(a.nombre).trim();
     if (nombre.length < 3 || nombre.length > 60) throw new ErrorNegocio("Ponele un nombre a la llave (por ejemplo: Cesar - Claude).");
     const dias = [30, 90, 180, 3650].includes(Number(a.dias)) ? Number(a.dias) : 90;
-    const alcance = a.alcance === "promos" ? "promos" : a.alcance === "stock" ? "stock" : "informes";
+    const alcance = a.alcance === "promos" ? "promos" : a.alcance === "stock" ? "stock" : a.alcance === "precios" ? "precios" : "informes";
     const t = await crearToken(nombre, dias, yo.id, alcance);
     await auditar("llave_api_creada", { id: t.id, nombre, dias, alcance });
     return { token: t.token, vence: t.vence, nombre };
@@ -204,7 +203,7 @@ export async function cambiarAlcanceToken(id: number, alcance: string) {
     const nuevo = alcance === "promos" ? "promos" : "informes";
     // Una llave de stock no cambia de alcance (ni se le puede dar acceso a informes o promos): si hace falta otra cosa, se crea otra llave.
     const r = await pool.query<{ nombre: string }>(
-      "update tokens_api set alcance = $2 where id = $1 and revocado_en is null and vence_en > now() and alcance <> 'stock' returning nombre", [Number(id), nuevo]);
+      "update tokens_api set alcance = $2 where id = $1 and revocado_en is null and vence_en > now() and alcance not in ('stock', 'precios') returning nombre", [Number(id), nuevo]);
     if (!r.rows[0]) throw new ErrorNegocio("No existe esa llave, está vencida o revocada, o es una llave de stock (esas no cambian de alcance).");
     await auditar("llave_api_alcance", { id: Number(id), nombre: r.rows[0].nombre, alcance: nuevo });
     return {};
@@ -312,22 +311,4 @@ export async function contarCajaFuerteAccion(sucursal: string, contado: number, 
     await auditar("conteo_caja_fuerte", { sucursal: txt(sucursal), contado: Number(contado), diferencia: r.diferencia, motivo: txt(motivo) });
     return r;
   });
-}
-
-// ---- Aumento de precios (solo administradores) ----
-const datosAumento = (pct: number, tipo: string, redondeo: number, antesDe: string) => ({ pct: Number(pct), tipo: typeof tipo === "string" ? tipo : "", redondeo: Number(redondeo), antesDe: typeof antesDe === "string" ? antesDe : "" });
-export async function vistaAumentoPrecios(pct: number, tipo: string, redondeo: number, antesDe: string) {
-  return admin(async () => ({ vista: await precios.vistaAumento(datosAumento(pct, tipo, redondeo, antesDe)) }));
-}
-export async function aplicarAumentoPrecios(pct: number, tipo: string, redondeo: number, antesDe: string, esperadas: number) {
-  return admin(async () => precios.aplicarAumento(datosAumento(pct, tipo, redondeo, antesDe), Number(esperadas)));
-}
-export async function activarSucursalForzado(sucursal: string) {
-  return admin(async () => precios.activarPrecios(String(sucursal), null, true));
-}
-export async function deshacerAumentoPrecios(id: number) {
-  return admin(async () => precios.deshacerAumento(Number(id)));
-}
-export async function aumentosHechos() {
-  return admin(async () => ({ aumentos: await precios.historialAumentos(), categorias: (await listarTipos()).filter((t) => t.usos > 0).map((t) => ({ codigo: t.codigo, nombre: t.nombre })) }));
 }

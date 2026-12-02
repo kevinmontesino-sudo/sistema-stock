@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Logo } from "@/components/Logo";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { avisosEnvios } from "@/app/actions";
+import { avisoPrecios, avisosEnvios } from "@/app/actions";
 import { cerrarSesionAccion } from "@/app/login/acciones";
 import { useSesion } from "@/components/SesionContext";
 import { empresa } from "@/lib/empresa.config";
@@ -47,6 +47,16 @@ export function Cabecera() {
     const t = setInterval(cargar, 30000);
     return () => { vivo = false; clearInterval(t); };
   }, [sucursal, pathname, router, recibe]);
+
+  const [aviso, setAviso] = useState<{ sucursal: string; faltan: number; dias: number } | null>(null);
+  useEffect(() => {
+    if (!sesion?.permisos.includes("control_stock")) return;
+    let vivo = true;
+    const cargar = () => avisoPrecios(sucursal).then((r) => { if (vivo && r.ok) setAviso(r.pendientes ?? { sucursal, faltan: 0, dias: 0 }); }).catch(() => {});
+    cargar();
+    const t = setInterval(cargar, 60000);
+    return () => { vivo = false; clearInterval(t); };
+  }, [sucursal, pathname, sesion]);
 
   if (!sesion) return null;
   const menu = menuDe(sesion.rol, sesion.permisos);
@@ -106,6 +116,14 @@ export function Cabecera() {
         </nav>
       )}
 
+      {aviso && aviso.sucursal === sucursal && aviso.faltan > 0 && pathname !== "/control-stock" && (
+        <div className="avisos">
+          <div className={`aviso-envio ${aviso.dias >= 3 ? "atrasado" : ""}`}>
+            <span>🏷️ Tenés <strong>{prendas(aviso.faltan)}</strong> para etiquetar con precio nuevo{aviso.dias >= 1 ? ` · hace ${aviso.dias} ${aviso.dias === 1 ? "día" : "días"}` : ""}</span>
+            <Link href="/control-stock?modo=aumento" className="boton">Etiquetar ahora</Link>
+          </div>
+        </div>
+      )}
       <AvisosEnvios avisos={avisos} enRecibir={pathname === "/ingreso"} verEnvios={sesion.permisos.includes("cancelar_envio")} />
     </div>
   );

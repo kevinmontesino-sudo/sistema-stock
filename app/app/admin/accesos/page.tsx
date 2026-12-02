@@ -76,9 +76,9 @@ export default function Accesos() {
           <tbody>
             {lista.map((t) => (
               <tr key={t.id} style={{ opacity: t.estado === "activa" ? 1 : 0.5 }}>
-                <td>{t.nombre}</td><td>{t.alcance === "promos" ? "Informes + promos" : t.alcance === "stock" ? "Solo stock" : "Solo informes"}</td><td className="mono">{t.prefijo}…</td><td>{fecha(t.vence)}</td><td>{fecha(t.ultimoUso)}</td><td className="der">{t.usos}</td><td>{t.estado}</td>
+                <td>{t.nombre}</td><td>{t.alcance === "promos" ? "Informes + promos" : t.alcance === "stock" ? "Solo stock" : t.alcance === "precios" ? "Cambiar precios" : "Solo informes"}</td><td className="mono">{t.prefijo}…</td><td>{fecha(t.vence)}</td><td>{fecha(t.ultimoUso)}</td><td className="der">{t.usos}</td><td>{t.estado}</td>
                 <td className="der" style={{ whiteSpace: "nowrap" }}>{t.estado === "activa" && <>
-                  {t.alcance !== "stock" && <button className="chico" onClick={() => alcance(t)}>{t.alcance === "promos" ? "Quitar promos" : "Permitir promos"}</button>}{" "}
+                  {t.alcance !== "stock" && t.alcance !== "precios" && <button className="chico" onClick={() => alcance(t)}>{t.alcance === "promos" ? "Quitar promos" : "Permitir promos"}</button>}{" "}
                   <button className="chico" onClick={() => revocar(t)}>Revocar</button>
                 </>}</td>
               </tr>
@@ -115,6 +115,7 @@ export default function Accesos() {
         <select value={form.alcance} onChange={(e) => setForm({ ...form, alcance: e.target.value })}>
           <option value="informes">Solo leer informes</option><option value="promos">Leer informes y administrar promos</option>
           <option value="stock">Solo stock (para el asistente de clientes)</option>
+          <option value="precios">Solo cambiar precios</option>
         </select>
         <button className="principal" type="submit">Crear llave</button>
       </form>

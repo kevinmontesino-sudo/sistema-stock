@@ -5,6 +5,7 @@ import * as ficha from "@/lib/ficha";
 import * as cuentas from "@/lib/cuentas";
 import * as etiquetas from "@/lib/etiquetas";
 import * as control from "@/lib/control";
+import * as precios from "@/lib/precios";
 import * as ventaVendedor from "@/lib/ventaVendedor";
 import { nombreSucursal, preciosDe, type Reparto } from "@/lib/util";
 import { DEPOSITO, empresa } from "@/lib/empresa.config";
@@ -103,15 +104,17 @@ export async function vistaPreviaCarga(a: { categoria: string; nombre: string; p
 }
 
 export async function cargarProducto(a: {
-  categoria: string; nombre: string; precio: number; cantidad: number; foto?: string | null; reparto: Reparto; efectivoUnico?: number | null;
+  categoria: string; nombre: string; precio: number; cantidad: number; foto?: string | null; reparto: Reparto; efectivoUnico?: number | null; actualizarSku?: string | null;
 }) {
-  return seguro("cargar", async () => {
+  return seguro("cargar", async (u) => {
+    if (a.actualizarSku && !puede(u.rol, "cambiar_precios")) throw new repo.ErrorNegocio("Tu usuario no puede cambiar precios.");
     // La foto solo puede ser una imagen embebida (data:image): nada de direcciones externas ni otros tipos de dato.
     if (a.foto && !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]{20,}$/.test(txt(a.foto))) throw new repo.ErrorNegocio("La foto no es una imagen válida.");
     const producto = await repo.cargar({
       categoria: txt(a.categoria), nombre: txt(a.nombre), precio: ent(a.precio), cantidad: ent(a.cantidad),
       foto: a.foto ? txt(a.foto).slice(0, 60000) : null, reparto: reparto(a.reparto),
       efectivoUnico: a.efectivoUnico == null ? null : ent(a.efectivoUnico),
+      actualizarSku: a.actualizarSku ? txt(a.actualizarSku) : null,
     });
     await auditar("carga", { sku: producto.sku, nombre: producto.nombre, precio: producto.precio, cantidad: ent(a.cantidad), reparto: reparto(a.reparto), ...(producto.preciosMedio ? { preciosMedio: producto.preciosMedio } : {}) });
     return { producto };
@@ -380,10 +383,10 @@ export async function obtenerNota(codigo: string) {
 }
 
 // ---- Cambios sensibles (solo administrador): todos quedan en la auditoria con el valor anterior y el nuevo ----
-export async function editarProducto(sku: string, a: { nombre: string; precio: number }) {
+export async function editarProducto(sku: string, a: { nombre: string; precio: number; reetiquetar?: boolean }) {
   return seguro("editar_producto", async () => {
     const antes = await repo.productoPorSku(txt(sku));
-    const producto = await repo.editar(txt(sku), { nombre: txt(a.nombre), precio: ent(a.precio) });
+    const producto = await repo.editar(txt(sku), { nombre: txt(a.nombre), precio: ent(a.precio), reetiquetar: a.reetiquetar !== false });
     await auditar("producto_editado", { sku: txt(sku), antes: antes && { nombre: antes.nombre, precio: antes.precio }, despues: { nombre: producto.nombre, precio: producto.precio } });
     return { producto };
   });
@@ -556,4 +559,44 @@ export async function ventasSinVendedor(sucursal: string, dia: string, codigo?: 
 }
 export async function agregarVendedorAVentas(codigos: string[], vendedorId: number) {
   return seguro("vender", async (u) => ventaVendedor.asignarVendedor(Array.isArray(codigos) ? codigos.map(txt) : [], ent(vendedorId), sucursalFija(u.rol, u.sucursalId)));
+}
+
+// ---- Cambiar precios (Deposito y Oficina). A toda la ropa de una: solo un administrador. ----
+const seleccion = (u: UsuarioSesion, s: precios.Seleccion): precios.Seleccion => {
+  if (s?.todo) {
+    if (u.rol !== "admin") throw new repo.ErrorNegocio("Cambiar toda la ropa de una vez lo hace la oficina. Elegí las prendas.");
+    return { todo: true, tipo: txt(s.tipo), antesDe: txt(s.antesDe) };
+  }
+  const skus = Array.isArray(s?.skus) ? s.skus.map(txt) : [];
+  if (skus.length > precios.MAX_SELECCION) throw new repo.ErrorNegocio(`Elegí hasta ${precios.MAX_SELECCION} prendas por vez.`);
+  return { skus };
+};
+const regla = (r: precios.Regla): precios.Regla => ({ modo: r?.modo, valor: Number(r?.valor), redondeo: Number(r?.redondeo) });
+export async function buscarPrendasPrecio(q: string, tipo: string) {
+  return seguro("cambiar_precios", async () => ({ prendas: await precios.buscarParaPrecio(txt(q).slice(0, 80), txt(tipo).slice(0, 8)) }));
+}
+export async function vistaCambioPrecios(s: precios.Seleccion, r: precios.Regla) {
+  return seguro("cambiar_precios", async (u) => ({ vista: await precios.vistaCambio(seleccion(u, s), regla(r)) }));
+}
+export async function aplicarCambioPrecios(s: precios.Seleccion, r: precios.Regla, esperadas: number) {
+  return seguro("cambiar_precios", async (u) => precios.aplicarCambio(seleccion(u, s), regla(r), ent(esperadas), u.rol === "admin" ? "oficina" : "deposito"));
+}
+export async function datosPrecios() {
+  return seguro("cambiar_precios", async (u) => ({
+    esAdmin: u.rol === "admin", cambios: await precios.historialAumentos(), pendientes: await precios.pendientesPorSucursal(),
+    categorias: (await repo.listarTipos()).filter((t) => t.usos > 0).map((t) => ({ codigo: t.codigo, nombre: t.nombre })),
+  }));
+}
+export async function deshacerCambioPrecios(id: number) {
+  return seguro("admin", async () => precios.deshacerAumento(ent(id)));
+}
+export async function activarSucursalForzado(sucursal: string) {
+  return seguro("admin", async () => precios.activarPrecios(txt(sucursal), null, true));
+}
+// Cartel de arriba: cuantas prendas tiene que reetiquetar esta sucursal.
+export async function avisoPrecios(sucursal: string) {
+  return seguro("control_stock", async (u) => {
+    const s = sucControl(u, sucursal);
+    return { pendientes: (await precios.pendientesPorSucursal()).find((x) => x.sucursal === s) ?? null };
+  });
 }

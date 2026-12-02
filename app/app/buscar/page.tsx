@@ -98,10 +98,11 @@ export default function Buscar() {
     setMensaje(null);
   }
 
+  const [yaCorre, setYaCorre] = useState(false);
   async function guardarEdicion() {
     if (!elegido || ocupado) return;
     setOcupado(true);
-    const r = await editarProducto(elegido.sku, { nombre, precio: parseInt(precio) || 0 });
+    const r = await editarProducto(elegido.sku, { nombre, precio: parseInt(precio) || 0, reetiquetar: !yaCorre });
     setOcupado(false);
     if (!r.ok) return setMensaje({ texto: r.motivo, mala: true });
     setMensaje({ texto: `Guardado: ${r.producto.nombre} · ${pesos(r.producto.precio)}`, mala: false });
@@ -249,7 +250,9 @@ export default function Buscar() {
           <div className="campo"><span>Precio de lista</span>
             <input type="text" inputMode="numeric" value={fmtMonto(precio)} onChange={(e) => setPrecio(soloDigitos(e.target.value))} style={{ width: 160 }} />
           </div>
-          <p className="aviso">Las ventas anteriores conservan el nombre y el precio que tenían.</p>
+          <label className="fila" style={{ gap: 6 }}><input type="checkbox" checked={yaCorre} onChange={(e) => setYaCorre(e.target.checked)} />
+            <span>Es una corrección de un error: el precio corre ya en todos los locales</span></label>
+          <p className="aviso">{yaCorre ? "Sin reetiquetar: la caja cobra el precio nuevo desde ahora." : "Cada local sigue cobrando el precio viejo hasta que imprima las etiquetas nuevas (Control por aumento)."} Las ventas anteriores conservan el nombre y el precio que tenían.</p>
           <div className="fila">
             <button className="principal" onClick={guardarEdicion} disabled={ocupado}>Guardar</button>
             <button onClick={() => setPanel(null)}>Cancelar</button>

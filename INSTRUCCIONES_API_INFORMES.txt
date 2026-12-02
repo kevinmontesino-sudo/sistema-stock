@@ -129,3 +129,13 @@ Llaves (cada una se crea en Oficina > Accesos API y se puede revocar al instante
   SISTEMA_TOKEN        llave de "informes" (solo lectura) o de "promos" (lectura + promos). Abre informes, comisiones y, si es de promos, promos.
   SISTEMA_TOKEN_STOCK  llave "Solo stock" (opcional). Solo sirve para buscar_prenda; no abre informes ni promos, y las otras llaves no abren stock.
   Una llave por persona. En "env" de la configuracion de Claude Desktop se agregan las dos variables (la de stock es opcional).
+
+
+=== API PARA CAMBIAR PRECIOS (2/12/2026) ===
+Llave: Oficina > Accesos API > "Solo cambiar precios". Esa llave no abre informes, promos ni stock, y las otras no cambian precios.
+Direccion: https://stock-caja-ventas.xmenosmasprendas.com/api/precios      Encabezado: Authorization: Bearer xmp_...
+  Buscar:    GET  /api/precios?q=remera miche            (opcional &categoria=REM)
+  Simular:   POST /api/precios  {"skus":["REM000001"],"modo":"monto","valor":1000,"redondeo":100}
+             modo: "porcentaje" (valor = %), "monto" (sumar pesos) o "precio" (poner ese precio de lista). Hasta 300 codigos.
+  Aplicar:   el mismo pedido con "confirmar": true y "esperadas": <prendas que devolvio la simulacion>
+Cada local sigue cobrando el precio viejo hasta que imprime las etiquetas nuevas y confirma. Queda en la Auditoria. No cambia "toda la ropa".

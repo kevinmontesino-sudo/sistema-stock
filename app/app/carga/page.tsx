@@ -10,7 +10,7 @@ import { anotarEtiquetas, enviarEtiquetas, FalloImpresion } from "@/lib/enviarEt
 import { capitalizar, fmtMonto, fechaCorta, nombreSucursal, nombreTipo, normalizar, pesos, precioMedio, preciosDe, soloDigitos, tipoDesdeNombre, type MedioPago, type Producto, type Reparto, type Tipo, textoPrecioEtiqueta } from "@/lib/util";
 
 type FilaLote = { sku: string; nombre: string; precio: number; precios: PrecioEtiqueta[]; ultimoIngreso: string; n: number; reparto: Reparto };
-type Vista = { clave: string; sku: string; existe: boolean; existente: { stockTotal: number; ultimoIngreso: string | null } | null; otrosPrecios: number[]; tipo: { codigo: string; nombre: string; nuevo: boolean } };
+type Vista = { clave: string; sku: string; existe: boolean; existente: { stockTotal: number; ultimoIngreso: string | null } | null; otrosPrecios: number[]; otros: { precio: number; sku: string; stock: number }[]; tipo: { codigo: string; nombre: string; nuevo: boolean } };
 
 // Etiqueta de la cola de la Carga: `suc` = sucursal a la que va esa prenda (lo repartido a cada local; el resto, el Depósito).
 // Sin `suc` (etiquetas de prueba) no se anota como impresa.
@@ -57,6 +57,8 @@ export default function Carga() {
   const [sel, setSel] = useState(-1);
   const [verSug, setVerSug] = useState(true);
   const [vista, setVista] = useState<Vista | null>(null);
+  // Recarga con precio distinto: codigo existente al que se le actualiza el precio ("" = es otra prenda, codigo nuevo).
+  const [actualizar, setActualizar] = useState("");
   const [modoEtiq, setModoEtiq] = useModoEtiquetas(empresa.impresionEtiquetas);
   const [altoEtiq, setAltoEtiq] = useAltoEtiqueta(empresa.etiquetaMm.alto, empresa.etiquetaAltos);
   const [falloImpresion, setFalloImpresion] = useState<{ mensaje: string; cola: EtiquetaCarga[]; tspl: string } | null>(null);
@@ -159,7 +161,7 @@ export default function Carga() {
     if (enviadas > cant) return setError(`Estás enviando ${enviadas} prendas pero cargaste ${cant}`);
     setError("");
     setGuardando(true);
-    const r = await cargarProducto({ categoria, nombre, precio: precioNum, cantidad: cant, foto, reparto: rep, efectivoUnico: unico ? efvoUnicoNum : null });
+    const r = await cargarProducto({ categoria, nombre, precio: precioNum, cantidad: cant, foto, reparto: rep, efectivoUnico: unico ? efvoUnicoNum : null, actualizarSku: vistaAlDia?.otros.some((o) => o.sku === actualizar) ? actualizar : null });
     setGuardando(false);
     if (!r.ok) return setError(r.motivo);
     const p = r.producto;
@@ -177,6 +179,7 @@ export default function Carga() {
     });
     setAImprimir((cola) => [...cola, ...etiquetasDe({ sku: p.sku, nombre: p.nombre, precios: preciosDe(p.precio, medios, p.preciosMedio) }, cant, altoEtiq, rep)]);
     setNombre("");
+    setActualizar("");
     setCatManual(undefined);
     obtenerTipos().then((t) => t.ok && setTipos(t.tipos));
     setEscribeEfectivo(false);
@@ -224,7 +227,7 @@ export default function Carga() {
   const queda = Math.max(0, (parseInt(cantidad) || 0) - enviando);
   // La vista previa llega un instante despues de escribir: si todavia es de otra categoria/nombre/precio, no se muestra un codigo viejo.
   const vistaAlDia = vista && vista.clave === [categoria, nombre, precioNum, unico, unico ? efvoUnicoNum : 0].join("|") ? vista : null;
-  const etiqueta: DatosEtiqueta = { sku: vistaAlDia?.sku ?? "", nombre: capitalizar(nombre) || vista?.tipo.nombre || "", precios: preciosDe(precioNum, medios, fijos), altoMm: altoEtiq };
+  const etiqueta: DatosEtiqueta = { sku: (vistaAlDia?.otros.some((o) => o.sku === actualizar) ? actualizar : vistaAlDia?.sku) ?? "", nombre: capitalizar(nombre) || vista?.tipo.nombre || "", precios: preciosDe(precioNum, medios, fijos), altoMm: altoEtiq };
 
   return (
     <>
@@ -337,10 +340,20 @@ export default function Carga() {
             {escribeEfectivo && precioNum > 0 && efectivoResultante !== escrito && (
               <p className="nota">El precio de lista va en pesos enteros: el efectivo queda en <strong>{pesos(efectivoResultante)}</strong>, no en {pesos(escrito)}.</p>
             )}
-            {vistaAlDia && vistaAlDia.otrosPrecios.length > 0 && precioNum > 0 && (
-              <p className="nota">
-                Ya hay &quot;{capitalizar(nombre)}&quot; a {vistaAlDia.otrosPrecios.map(pesos).join(", ")}. Con este precio se crea un producto aparte (SKU nuevo).
-              </p>
+            {vistaAlDia && vistaAlDia.otros.length > 0 && precioNum > 0 && (
+              <div className="tarjeta" style={{ display: "grid", gap: 6, padding: 10 }}>
+                <strong>Ya hay &quot;{capitalizar(nombre)}&quot; con otro precio. ¿Qué es esto?</strong>
+                {vistaAlDia.otros.map((o) => (
+                  <label key={o.sku} className="fila" style={{ gap: 6 }}>
+                    <input type="radio" name="que-es" checked={actualizar === o.sku} onChange={() => setActualizar(o.sku)} />
+                    <span>La misma prenda, <strong>aumentó</strong>: {o.sku} pasa de {pesos(o.precio)} a {pesos(precioNum)} y los locales reetiquetan (hay {o.stock})</span>
+                  </label>
+                ))}
+                <label className="fila" style={{ gap: 6 }}>
+                  <input type="radio" name="que-es" checked={!vistaAlDia.otros.some((o) => o.sku === actualizar)} onChange={() => setActualizar("")} />
+                  <span>Otra prenda distinta: se crea un código nuevo</span>
+                </label>
+              </div>
             )}
           </div>
           )}
@@ -409,7 +422,7 @@ export default function Carga() {
           <p className="aviso">
             {vistaAlDia?.existente
               ? `Recarga: este producto ya existe (hay ${vistaAlDia.existente.stockTotal} en total${vistaAlDia.existente.ultimoIngreso ? `, último ingreso ${fechaCorta(vistaAlDia.existente.ultimoIngreso)}` : ""}). Se suma al mismo SKU y la fecha de ingreso pasa a hoy.`
-              : "Producto nuevo (SKU nuevo)."}
+              : vistaAlDia?.otros.some((o) => o.sku === actualizar) ? `Se suma a ${actualizar} y se actualiza su precio.` : "Producto nuevo (SKU nuevo)."}
           </p>
           <p className="aviso">Las prendas iguales comparten SKU: se imprime una etiqueta por prenda con el mismo código.</p>
           <p className="aviso">La fecha de ingreso es solo interna: no sale en la etiqueta.</p>

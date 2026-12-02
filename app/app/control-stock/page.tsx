@@ -1,5 +1,6 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { activarPrecioNuevo, contarPrenda, corregirControl, datosControl, terminarControl } from "@/app/actions";
 import { useSesion } from "@/components/SesionContext";
 import { Etiqueta, type DatosEtiqueta } from "@/components/Etiqueta";
@@ -19,7 +20,11 @@ const ES_SKU = /^[a-z]{3}\d{6}$/i;
 const POR_PAGINA = 100;
 const TANDA = 300;
 
-export default function ControlStock() {
+export default function ControlStockPagina() {
+  return <Suspense><ControlStock /></Suspense>;
+}
+
+function ControlStock() {
   const sesion = useSesion();
   const elige = sesion?.sucursalFija === null;
   const [sucGuardada] = useSucursal();
@@ -33,6 +38,9 @@ export default function ControlStock() {
   const [categoria, setCategoria] = useState("");
   const [ver, setVer] = useState<Ver>("todas");
   const [modo, setModo] = useState<Modo>("stock");
+  // El cartel de arriba entra directo a "Control por aumento".
+  const pedido = useSearchParams().get("modo");
+  useEffect(() => { if (pedido === "aumento") setModo("precios"); }, [pedido]);
   const [cuantas, setCuantas] = useState<Record<string, string>>({}); // cuantas etiquetas imprimir de cada prenda (editable)
   const [pagina, setPagina] = useState(0);
   const [editando, setEditando] = useState<Record<string, string>>({});
@@ -171,10 +179,10 @@ export default function ControlStock() {
           <p className="aviso" style={{ marginTop: -8 }}>Pickeá cada prenda (o escribí cuántas hay). Podés ir por categoría y dejarlo a medias: queda guardado. «Corregir» pasa lo contado al stock. Lo que no contás no se toca.</p>
         </div>
         <div className="fila" style={{ gap: 8, flexWrap: "wrap" }}>
-          <button className={modo === "stock" ? "principal" : ""} onClick={() => cambiarModo("stock")}>Solo control de stock</button>
-          <button className={modo === "precios" ? "principal" : ""} onClick={() => cambiarModo("precios")}>Control de stock + precios nuevos{conPrecioNuevo.length ? ` (${conPrecioNuevo.length})` : ""}</button>
+          <button className={modo === "stock" ? "principal" : ""} onClick={() => cambiarModo("stock")}>Auditar</button>
+          <button className={modo === "precios" ? "principal" : ""} onClick={() => cambiarModo("precios")}>Control por aumento{conPrecioNuevo.length ? ` (${conPrecioNuevo.length})` : ""}</button>
         </div>
-        <span className="aviso">{modo === "stock" ? "Contás, corregís el stock y reponés las etiquetas que se perdieron (salen con el precio que se cobra hoy)." : "Solo las prendas que cambiaron de precio: contás, imprimís las etiquetas nuevas, las pegás y activás el precio."}</span>
+        <span className="aviso">{modo === "stock" ? "Auditar: controlar el stock con la lista (contar, corregir y reponer etiquetas perdidas con el precio de hoy)." : "Control por aumento: las prendas que cambiaron de precio y todavía no reetiquetaste. Imprimís, pegás sobre las viejas y tocás «Ya las pegué»."}</span>
         <div className="fila" style={{ gap: 12, flexWrap: "wrap" }}>
           {elige && (
             <select value={sucursal} onChange={(e) => { setSucElegida(e.target.value); setMsg(null); setPagina(0); }}>

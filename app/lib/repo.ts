@@ -5,6 +5,7 @@ import { type Db, pool, tx } from "./db";
 import { usuarioEnCurso } from "./seguridad/contexto";
 import { aplicaManual, descuentoEspecial, esManualNxm, mediosParaPromo, mejorPromoConManuales, precioConManual, promosParaMedios, TOPE_PCT, valeConMedios, type Promo } from "./promos";
 import { auditar } from "./seguridad/auditoria";
+import { registrarCambio } from "./precios";
 import { anotarAnulacion, anotarVentaACuenta, cobrosCuentasDelDia, prepararVentaACuenta } from "./cuentas";
 import {
   capitalizar, nombreSucursal, normalizar, tipoDesdeNombre, totalReparto,
@@ -130,11 +131,12 @@ export async function vistaPrevia(a: { categoria: string; nombre: string; precio
     );
   const c = await pool.query<{ siguiente: number }>("select ultimo + 1 as siguiente from contadores_sku where tipo = $1", [t.codigo]);
   const otros = !buscaUnico && k && a.precio > 0
-    ? await pool.query<{ precio: number }>(
-        "select precio_lista as precio from productos where activo and precios_medio is null and tipo = $1 and nombre_norm = $2 and precio_lista <> $3 order by precio_lista",
+    ? await pool.query<{ precio: number; sku: string; stock: number }>(
+        `select p.precio_lista as precio, p.sku, coalesce((select sum(s.cantidad) from stock s where s.sku = p.sku), 0)::int as stock
+         from productos p where p.activo and p.precios_medio is null and p.tipo = $1 and p.nombre_norm = $2 and p.precio_lista <> $3 order by p.precio_lista`,
         [t.codigo, k, a.precio],
       )
-    : { rows: [] as { precio: number }[] };
+    : { rows: [] as { precio: number; sku: string; stock: number }[] };
   return {
     sku: ex.rows[0]?.sku ?? t.codigo + String(c.rows[0]?.siguiente ?? 1).padStart(empresa.skuDigitos, "0"),
     existe: ex.rows.length > 0,
@@ -142,6 +144,7 @@ export async function vistaPrevia(a: { categoria: string; nombre: string; precio
       ? { stockTotal: ex.rows[0].total, ultimoIngreso: ex.rows[0].ultimo ? new Date(ex.rows[0].ultimo).toISOString() : null }
       : null,
     otrosPrecios: otros.rows.map((x) => x.precio),
+    otros: otros.rows,
     tipo: t,
   };
 }
@@ -198,6 +201,8 @@ export async function cargar(a: {
   categoria: string; nombre: string; precio: number; cantidad: number; foto?: string | null; reparto: Reparto;
   // Producto unico: precio de efectivo a mano. Transferencia, tarjeta y el resto de los medios quedan al precio de lista.
   efectivoUnico?: number | null;
+  // Es una prenda que ya existe y vino con OTRO precio: suma el stock a ese codigo y actualiza su precio (los locales reetiquetan).
+  actualizarSku?: string | null;
 }) {
   const nombre = capitalizar(a.nombre);
   if (!nombre) falla("Escribí el nombre de la prenda");
@@ -225,6 +230,17 @@ export async function cargar(a: {
         [tipo, k, a.precio],
       );
     let sku = ex.rows[0]?.sku;
+    // Recarga con precio nuevo: se guarda donde habia mercaderia ANTES (esas siguen con su etiqueta vieja hasta reetiquetar).
+    let actualiza: { antes: Producto; donde: { sku: string; suc: string }[] } | null = null;
+    if (!sku && a.actualizarSku) {
+      const antes = await productoPorSku(a.actualizarSku, c);
+      if (!antes || antes.tipo !== tipo || normalizar(antes.nombre) !== k) return falla("Esa prenda no coincide con la categoría y el nombre que estás cargando.");
+      const donde = (await c.query<{ sku: string; suc: string }>(
+        "select sku, sucursal_id as suc from stock where cantidad > 0 and sku = $1 union select sku, hasta from traslados where estado = 'en_camino' and sku = $1", [antes.sku])).rows;
+      sku = antes.sku;
+      actualiza = { antes, donde };
+      if (a.foto) await c.query("update productos set foto_url = coalesce(foto_url, $2) where sku = $1", [sku, a.foto]);
+    }
     if (!sku) {
       let fijos: Record<string, number> | null = null;
       if (unico) {
@@ -245,6 +261,11 @@ export async function cargar(a: {
     await c.query("insert into cargas (sku, cantidad, usuario_id) values ($1, $2, $3)", [sku, a.cantidad, usuarioEnCurso()?.id ?? null]);
     await mov(c, sku, a.cantidad, null, DEPOSITO, "carga");
     await repartir(c, sku, DEPOSITO, a.reparto);
+    if (actualiza) {
+      const p = actualiza.antes;
+      const mediosNuevos = p.preciosMedio ? Object.fromEntries(Object.keys(p.preciosMedio).map((m) => [m, m === "efectivo" && a.efectivoUnico ? a.efectivoUnico : a.precio])) : null;
+      await registrarCambio(c, [{ sku, lista: p.precio, medios: p.preciosMedio, nueva: a.precio, mediosNuevos }], { modo: "precio", valor: a.precio, redondeo: 1, origen: "carga" }, actualiza.donde);
+    }
     return (await productoPorSku(sku, c))!;
   });
 }
@@ -977,20 +998,27 @@ export async function ventasDeHoy(sucursal: string) {
   return { filas: r.rows, ventas: n.rows[0].n };
 }
 
-export async function editar(sku: string, a: { nombre: string; precio: number }) {
+// Cambia nombre y/o precio de una prenda. `reetiquetar` (lo normal): cada sucursal sigue cobrando el precio de su etiqueta hasta que
+// pega la nueva. `reetiquetar: false` es para corregir un error de carga: el precio corre enseguida en todos lados.
+export async function editar(sku: string, a: { nombre: string; precio: number; reetiquetar?: boolean }) {
   const nombre = capitalizar(a.nombre);
   if (!nombre) falla("El nombre no puede quedar vacío");
   if (!Number.isInteger(a.precio) || a.precio <= 0) falla("Ingresá un precio válido");
   try {
-    // Un precio cambiado a mano corre enseguida en todas las sucursales: se cierran los pendientes de reetiquetado de esa prenda.
-    await pool.query(
-      `update precios_pendientes set cerrado_en = now(), cerrado_por = $3, motivo = 'precio_a_mano'
-       where sku = $1 and cerrado_en is null and exists (select 1 from productos where sku = $1 and precio_lista <> $2)`, [sku, a.precio, usuarioEnCurso()?.nombre ?? "sistema"]);
-    const r = await pool.query(
-      "update productos set nombre = $2, nombre_norm = $3, precio_lista = $4, precios_medio = case when precios_medio is null then null else (select jsonb_object_agg(k, case when k = 'efectivo' then v else to_jsonb($4::int) end) from jsonb_each(precios_medio) e(k, v)) end where sku = $1 and activo",
-      [sku, nombre, normalizar(nombre), a.precio],
-    );
-    if (r.rowCount === 0) falla("No existe el producto");
+    await tx(async (c) => {
+      const p = await productoPorSku(sku, c);
+      if (!p) return falla("No existe el producto");
+      await c.query("update productos set nombre = $2, nombre_norm = $3 where sku = $1", [p.sku, nombre, normalizar(nombre)]);
+      if (p.precio === a.precio) return;
+      // Producto unico: el efectivo cargado a mano se conserva (nunca por encima de la lista); los demas medios van a la lista.
+      const mediosNuevos = p.preciosMedio ? Object.fromEntries(Object.entries(p.preciosMedio).map(([m, v]) => [m, m === "efectivo" ? Math.min(v, a.precio) : a.precio])) : null;
+      if (a.reetiquetar === false) {
+        await c.query("update productos set precio_lista = $2, precios_medio = $3 where sku = $1", [p.sku, a.precio, mediosNuevos ? JSON.stringify(mediosNuevos) : null]);
+        await c.query("update precios_pendientes set cerrado_en = now(), cerrado_por = $2, motivo = 'precio_a_mano' where sku = $1 and cerrado_en is null", [p.sku, usuarioEnCurso()?.nombre ?? "sistema"]);
+      } else {
+        await registrarCambio(c, [{ sku: p.sku, lista: p.precio, medios: p.preciosMedio, nueva: a.precio, mediosNuevos }], { modo: "precio", valor: a.precio, redondeo: 1, origen: "buscar" });
+      }
+    });
   } catch (e) {
     if ((e as { code?: string }).code === "23505") falla("Ya existe otro producto con ese mismo nombre y precio");
     throw e;

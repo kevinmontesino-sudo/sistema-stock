@@ -8,7 +8,7 @@ export const NOMBRE_ROL: Record<Rol, string> = { admin: "Administrador", encarga
 // Que puede hacer cada rol. TODA accion del servidor pide uno de estos permisos: es el unico lugar para ajustarlos.
 export type Permiso =
   | "catalogo" | "vender" | "recibir" | "devolver" | "deshacer_recepcion" | "cargar" | "imprimir_etiquetas"
-  | "mover" | "cancelar_envio" | "ver_totales" | "remito" | "editar_producto" | "ajustar_stock" | "eliminar_producto" | "descuento_especial" | "anular_venta" | "retiro_empresa" | "compra_empleado" | "cuentas_mayoristas" | "control_stock" | "admin";
+  | "mover" | "cancelar_envio" | "ver_totales" | "remito" | "editar_producto" | "ajustar_stock" | "eliminar_producto" | "descuento_especial" | "anular_venta" | "retiro_empresa" | "compra_empleado" | "cuentas_mayoristas" | "control_stock" | "cambiar_precios" | "admin";
 
 const TODOS: Rol[] = ["admin", "encargado", "vendedor", "deposito"];
 export const PERMISOS: Record<Permiso, Rol[]> = {
@@ -24,7 +24,8 @@ export const PERMISOS: Record<Permiso, Rol[]> = {
   cancelar_envio: ["admin", "deposito"],
   ver_totales: ["admin", "encargado", "deposito"],    // stock y totales de una sucursal
   remito: ["admin", "deposito", "encargado"],
-  editar_producto: ["admin"],                         // cambiar nombre o precio
+  editar_producto: ["admin", "deposito"],             // cambiar nombre o precio de una prenda
+  cambiar_precios: ["admin", "deposito"],             // cambiar precios de varias prendas (toda la ropa de una: solo admin, se controla en la accion)
   ajustar_stock: ["admin", "deposito"],               // corregir la cantidad de una sucursal (queda con motivo y usuario)
   eliminar_producto: ["admin", "deposito"],           // dar de baja una prenda cargada por error (baja logica: las ventas viejas se conservan)
   descuento_especial: ["admin", "encargado", "deposito"], // descuento a mano en la caja, con motivo y quien lo autorizo (lo ve la oficina)

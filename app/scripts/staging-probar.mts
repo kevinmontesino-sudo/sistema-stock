@@ -1082,8 +1082,7 @@ try {
     igual("Aumento: el Deposito sigue con el precio viejo hasta reetiquetar", [util.precioEn(p1, DEPO).precio, util.precioEn(p3, DEPO).preciosMedio?.efectivo], [10000, 14000]);
     const vieja = await repo.registrarVenta(DEPO, [{ sku: A1, cant: 1 }], [{ medioId: "transferencia", monto: null }]);
     igual("Aumento: la caja cobra el precio viejo mientras no se active", vieja.total, pc(10000, "transferencia"));
-    await debeFallar("Aumento: no se puede aplicar dos veces seguidas", () => precios.aplicarAumento({ pct: 20, tipo, redondeo: 100 }, 3), /Recién|No hay ninguna/);
-    igual("Aumento: lo pendiente queda afuera de otro aumento", (await precios.vistaAumento({ pct: 10, tipo, redondeo: 100 })).prendas, 0);
+    await debeFallar("Aumento: no se puede aplicar dos veces seguidas", () => precios.aplicarAumento({ pct: 20, tipo, redondeo: 100 }, 3), /Recién/);
     const faltanEtiq = (await fila(A1)).faltanEtiquetas;
     igual("Control: muestra el precio que cobra y cuantas etiquetas faltan", [(await fila(A1)).cobraViejo, faltanEtiq], [10000, stockAntes - 1]);
     await debeFallar("Activar: sin imprimir las etiquetas no se puede", () => control.activar(DEPO, [A1]), /Faltan imprimir/);
@@ -1095,13 +1094,35 @@ try {
     await pool.query("delete from precios_pendientes where sku = $1 and sucursal_id = $2", [A2, LOCAL]);
     await repo.mover(A2, DEPO, { [LOCAL]: 1 });
     igual("Traslado: la sucursal que recibe queda con el precio de la etiqueta que le llega", util.precioEn((await repo.productoPorSku(A2))!, LOCAL).precio, 12000);
-    check("Avance: la oficina ve cuanto falta por sucursal", (await precios.historialAumentos()).find((h) => h.id === ap.id)!.avance.some((a) => a.sucursal === DEPO && a.faltan === 2 && a.total === 3));
+    igual("Avance: la oficina ve cuanto falta por sucursal", (await precios.pendientesPorSucursal()).find((a) => a.sucursal === DEPO)?.faltan, 2);
     igual("Forzar: la oficina activa lo que falta de una sucursal", (await precios.activarPrecios(LOCAL, null, true)).prendas >= 1, true);
     check("Etiquetas por lote: despues del aumento la prenda vuelve a faltar", (await et.paraEtiquetar({ sucursalId: DEPO, tipo, soloConStock: true, soloSinEtiquetar: true })).filas.some((f) => f.sku === A2));
     const des = await precios.deshacerAumento(ap.id);
     igual("Deshacer: vuelven los precios de antes y no queda nada pendiente", [des.prendas, (await repo.productoPorSku(A1))!.precio, (await repo.productoPorSku(A3))!.preciosMedio?.efectivo, Object.keys((await repo.productoPorSku(A2))!.viejos ?? {}).length], [3, 10000, 14000, 0]);
     igual("Deshacer: lo reetiquetado con precio nuevo queda marcado otra vez", (await fila(A1)).precioNuevo, true);
-    await debeFallar("Deshacer: no dos veces", () => precios.deshacerAumento(ap.id), /último/);
+    await debeFallar("Deshacer: no dos veces", () => precios.deshacerAumento(ap.id), /ya se deshizo/);
+
+    // Cambios por seleccion: sumar pesos, precio a mano, recarga con precio nuevo y edicion
+    const sel = { skus: [A1] };
+    await debeFallar("Seleccion: sin prendas", () => precios.vistaCambio({ skus: [] }, { modo: "monto", valor: 500, redondeo: 100 }), /Elegí/);
+    await debeFallar("Seleccion: codigo inexistente", () => precios.vistaCambio({ skus: ["ZZZ999999"] }, { modo: "monto", valor: 500, redondeo: 100 }), /No existe/);
+    await precios.aplicarCambio(sel, { modo: "monto", valor: 1000, redondeo: 100 }, 1, "deposito");
+    igual("Sumar $1.000: precio nuevo, el local sigue con el viejo", [(await repo.productoPorSku(A1))!.precio, util.precioEn((await repo.productoPorSku(A1))!, DEPO).precio], [11000, 10000]);
+    await precios.aplicarCambio(sel, { modo: "precio", valor: 13000, redondeo: 1 }, 1, "deposito");
+    igual("Precio a mano: otro cambio encima conserva el precio de la etiqueta puesta", [(await repo.productoPorSku(A1))!.precio, util.precioEn((await repo.productoPorSku(A1))!, DEPO).precio], [13000, 10000]);
+    await precios.aplicarCambio(sel, { modo: "precio", valor: 10000, redondeo: 1 }, 1, "deposito");
+    igual("Volver al precio de la etiqueta: no queda nada pendiente", Object.keys((await repo.productoPorSku(A1))!.viejos ?? {}).length, 0);
+    await debeFallar("Precio a mano: no puede quedar igual a otra del mismo nombre", () => precios.vistaCambio(sel, { modo: "precio", valor: 12000, redondeo: 1 }), /mismo precio/);
+    await repo.editar(A1, { nombre: "ZZ Subida", precio: 15000 });
+    igual("Editar una prenda: los locales reetiquetan", util.precioEn((await repo.productoPorSku(A1))!, DEPO).precio, 10000);
+    await repo.editar(A1, { nombre: "ZZ Subida", precio: 10500, reetiquetar: false });
+    igual("Editar como correccion de error: corre enseguida", [(await repo.productoPorSku(A1))!.precio, util.precioEn((await repo.productoPorSku(A1))!, DEPO).precio], [10500, 10500]);
+    const antesRec = await stockDe(A1, DEPO);
+    const rec = await repo.cargar({ categoria: cat, nombre: "ZZ Subida", precio: 16000, cantidad: 4, reparto: {}, actualizarSku: A1 });
+    igual("Recarga con precio nuevo: mismo codigo, suma stock y actualiza el precio", [rec.sku, await stockDe(A1, DEPO), rec.precio, util.precioEn(rec, DEPO).precio], [A1, antesRec + 4, 16000, 10500]);
+    await debeFallar("Recarga: el codigo a actualizar tiene que ser esa prenda", () => repo.cargar({ categoria: cat, nombre: "ZZ Otra", precio: 9000, cantidad: 1, reparto: {}, actualizarSku: A1 }), /no coincide/);
+    check("Historial: guarda de donde vino cada cambio", (await precios.historialAumentos()).some((h) => h.origen === "carga") && (await precios.historialAumentos()).some((h) => h.origen === "buscar"));
+    check("Buscar para precio: encuentra por nombre", (await precios.buscarParaPrecio("zz subida", tipo)).some((x) => x.sku === A1 && x.pendiente));
 
     // Comision agregada despues
     const vend = (await pool.query<{ id: number }>("insert into vendedores (nombre, sucursal_id) values ($1, $2) returning id::int as id", [`ZZ Papel ${sello}`, DEPO])).rows[0].id;

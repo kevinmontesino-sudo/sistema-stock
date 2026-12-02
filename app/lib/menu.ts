@@ -11,6 +11,7 @@ export const MOMENTOS: Momento[] = [
     items: [
       { href: "/carga", texto: "Cargar mercadería", ayuda: "Prendas nuevas y sus etiquetas", permiso: "cargar" },
       { href: "/buscar", texto: "Buscar prenda", ayuda: "Precio y stock de cada prenda", permiso: "catalogo" },
+      { href: "/precios", texto: "Cambiar precios", ayuda: "Subir %, sumar pesos o poner precio a las prendas que elijas", permiso: "cambiar_precios" },
     ],
   },
   {
@@ -53,7 +54,7 @@ export const MOMENTOS: Momento[] = [
       { href: "/admin/caja-fuerte", texto: "Caja fuerte", ayuda: "Cuánta plata hay y quién retiró efectivo", permiso: "admin" },
       { href: "/admin/comisiones", texto: "Comisiones", ayuda: "Cuánto lleva cada vendedor por semana", permiso: "admin" },
       { href: "/admin/promos", texto: "Promos", ayuda: "3x2 y descuentos por local y fecha", permiso: "admin" },
-      { href: "/admin/precios", texto: "Aumentar precios", ayuda: "Subir todo un porcentaje", permiso: "admin" },
+      { href: "/admin/precios", texto: "Precios", ayuda: "Aumentar toda la ropa o prendas elegidas", permiso: "admin" },
       { href: "/admin/accesos", texto: "Accesos API", ayuda: "Llaves para informes y promos", permiso: "admin" },
     ],
   },

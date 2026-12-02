@@ -11,7 +11,7 @@ export function proxy(req: NextRequest) {
   // Las Server Actions pasan: ellas mismas rechazan con "sesion vencida" y la pantalla vuelve al login.
   const esAccion = req.headers.has("next-action");
   // Las APIs de informes, promos y stock no usan cookie: se autentican con su propia llave (Bearer) y la verifica el mismo handler.
-  const esApiInformes = pathname === "/api/informes" || pathname === "/api/promos" || pathname === "/api/stock" || pathname === "/api/comisiones";
+  const esApiInformes = pathname === "/api/informes" || pathname === "/api/promos" || pathname === "/api/stock" || pathname === "/api/comisiones" || pathname === "/api/precios";
   // MCP remoto y su login OAuth: los llaman Claude/ChatGPT sin cookie (se autentican con su token). /conectar SI pide sesion.
   const esConector = pathname === "/mcp" || pathname.startsWith("/oauth/") || pathname.startsWith("/.well-known/");
   if (!hayCookie && !esLogin && !esAccion && !esApiInformes && !esConector) {
