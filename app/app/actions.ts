@@ -3,6 +3,9 @@ import * as repo from "@/lib/repo";
 import * as cierre from "@/lib/cierre";
 import * as ficha from "@/lib/ficha";
 import * as cuentas from "@/lib/cuentas";
+import * as etiquetas from "@/lib/etiquetas";
+import * as control from "@/lib/control";
+import * as ventaVendedor from "@/lib/ventaVendedor";
 import { nombreSucursal, preciosDe, type Reparto } from "@/lib/util";
 import { DEPOSITO, empresa } from "@/lib/empresa.config";
 import type { DatosEtiqueta } from "@/components/Etiqueta";
@@ -429,6 +432,32 @@ export async function reimprimirEtiqueta(sku: string, cantidad: number) {
   });
 }
 
+// Anota etiquetas que YA salieron (la pantalla la llama cuando la impresora o el agente aceptaron el pedido). Si esto falla,
+// la impresion no se deshace: solo queda sin anotar. Carga: cada etiqueta va para la sucursal a la que se reparte la prenda.
+// Buscar y Etiquetas por lote: la sucursal de la cuenta (el administrador elige).
+export async function registrarEtiquetasImpresas(origen: string, filas: { sku: string; cantidad: number; sucursal?: string | null }[], sucursal?: string) {
+  return seguro("imprimir_etiquetas", async (u) => {
+    const o = txt(origen) as etiquetas.OrigenEtiquetas;
+    if (!etiquetas.ORIGENES_ETIQUETAS.includes(o)) throw new repo.ErrorNegocio("Origen de etiquetas inválido.");
+    const lista = Array.isArray(filas) ? filas.slice(0, 5000) : [];
+    if (o === "carga") {
+      if (!puede(u.rol, "cargar")) throw new repo.ErrorNegocio("No tenés permiso para hacer esto.");
+      return etiquetas.registrarEtiquetas(o, lista.map((f) => ({ sku: txt(f?.sku), cantidad: ent(f?.cantidad), sucursalId: txt(f?.sucursal) || DEPOSITO })));
+    }
+    const sucId = suc(u, txt(sucursal) || undefined) || null;
+    return etiquetas.registrarEtiquetas(o, lista.map((f) => ({ sku: txt(f?.sku), cantidad: ent(f?.cantidad), sucursalId: sucId })));
+  });
+}
+
+// Prendas para "Etiquetas por lote" (filtros de la pantalla). Cada cuenta ve solo su sucursal; el administrador elige.
+export async function etiquetasParaLote(f: { sucursal?: string; tipo?: string; soloConStock?: boolean; soloSinEtiquetar?: boolean }) {
+  return seguro("imprimir_etiquetas", async (u) => {
+    const sucId = suc(u, txt(f?.sucursal) || undefined);
+    if (!sucId) throw new repo.ErrorNegocio("Elegí una sucursal.");
+    return { sucursal: sucId, max: etiquetas.MAX_FILAS_LOTE, ...(await etiquetas.paraEtiquetar({ sucursalId: sucId, tipo: txt(f?.tipo), soloConStock: f?.soloConStock !== false, soloSinEtiquetar: f?.soloSinEtiquetar !== false })) };
+  });
+}
+
 export async function imprimirEtiquetasServidor(cola: DatosEtiqueta[]) {
   return seguro("imprimir_etiquetas", async () => {
     const limpia = (Array.isArray(cola) ? cola : []).slice(0, 500).map((e) => ({
@@ -490,4 +519,38 @@ export async function cierreParcialAccion(sucursal: string, monto: unknown, reti
 // Informe de control del día (solo administradores): lo imprime la oficina en A4.
 export async function controlDelDia(dia: string) {
   return seguro("admin", async () => ({ control: await cierre.controlDiario(txt(dia) || (await cierre.hoyAR())) }));
+}
+
+// ---- Control de stock (cada cuenta, el de SU sucursal; el administrador elige) ----
+const sucControl = (u: UsuarioSesion, pedida: string) => {
+  const s = suc(u, txt(pedida) || undefined);
+  if (!s) throw new repo.ErrorNegocio("Elegí una sucursal.");
+  return s;
+};
+export async function datosControl(sucursal: string) {
+  return seguro("control_stock", async (u) => {
+    const s = sucControl(u, sucursal);
+    return { sucursal: s, ...(await control.listarControl(s)) };
+  });
+}
+export async function contarPrenda(sucursal: string, sku: string, d: { sumar?: number; fijar?: number | null }) {
+  return seguro("control_stock", async (u) =>
+    control.contar(sucControl(u, sucursal), txt(sku), { sumar: d?.sumar === undefined ? undefined : ent(d.sumar), fijar: d?.fijar === undefined ? undefined : d.fijar === null ? null : ent(d.fijar) }));
+}
+export async function corregirControl(sucursal: string, skus?: string[] | null) {
+  return seguro("control_stock", async (u) => control.corregir(sucControl(u, sucursal), Array.isArray(skus) ? skus.slice(0, 2000).map(txt) : null));
+}
+export async function terminarControl(sucursal: string) {
+  return seguro("control_stock", async (u) => control.terminar(sucControl(u, sucursal)));
+}
+
+// ---- Agregar el vendedor a ventas cobradas sin vendedor (comisiones en papel). No hace falta admin: queda en la auditoria. ----
+export async function ventasSinVendedor(sucursal: string, dia: string, codigo?: string) {
+  return seguro("vender", async (u) => {
+    const s = sucControl(u, sucursal);
+    return { sucursal: s, ventas: await ventaVendedor.ventasParaVendedor(s, txt(dia), txt(codigo)), vendedores: (await repo.vendedoresParaCaja(s)).vendedores };
+  });
+}
+export async function agregarVendedorAVentas(codigos: string[], vendedorId: number) {
+  return seguro("vender", async (u) => ventaVendedor.asignarVendedor(Array.isArray(codigos) ? codigos.map(txt) : [], ent(vendedorId), sucursalFija(u.rol, u.sucursalId)));
 }

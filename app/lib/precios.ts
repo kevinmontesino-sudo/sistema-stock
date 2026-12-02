@@ -1,0 +1,112 @@
+import type { PoolClient } from "pg";
+import { pool, tx, type Db } from "./db";
+import { ErrorNegocio } from "./repo";
+import { auditar } from "./seguridad/auditoria";
+import { usuarioEnCurso } from "./seguridad/contexto";
+import type { PreciosMedio } from "./util";
+
+// Aumento de precios por porcentaje (toda la ropa o una categoria). Se guarda como estaba cada prenda para poder deshacer.
+// No cambia ventas hechas, notas de credito, deudas de clientes ni promos de precio fijo.
+const falla: (m: string) => never = (m) => { throw new ErrorNegocio(m); };
+export const REDONDEOS = [1, 100, 500] as const;
+
+export type DatosAumento = { pct: number; tipo?: string | null; redondeo: number };
+type Fila = { sku: string; tipo: string; nombre: string; nombre_norm: string; lista: number; medios: PreciosMedio | null; stock: number };
+export type Cambio = Fila & { nueva: number; mediosNuevos: PreciosMedio | null };
+
+function validar(d: DatosAumento) {
+  if (!Number.isFinite(d.pct) || d.pct <= 0 || d.pct > 200) falla("El porcentaje tiene que ser mayor a 0 y hasta 200.");
+  if (!(REDONDEOS as readonly number[]).includes(d.redondeo)) falla("Redondeo inválido.");
+}
+
+// Calcula el precio nuevo de cada prenda. Redondea al multiplo elegido, nunca por debajo del precio de antes. La base no permite dos
+// prendas normales activas con la misma categoria, nombre y precio: si el redondeo las junta, la mas cara sube un escalon mas.
+async function calcular(db: Db, d: DatosAumento, bloquear = false): Promise<Cambio[]> {
+  validar(d);
+  const tipo = (d.tipo ?? "").trim().toUpperCase() || null;
+  const r = await db.query<Fila>(
+    `select p.sku, p.tipo, p.nombre, p.nombre_norm, p.precio_lista as lista, p.precios_medio as medios,
+       coalesce((select sum(s.cantidad) from stock s where s.sku = p.sku), 0)::int as stock
+     from productos p where p.activo and ($1::text is null or p.tipo = $1)
+     order by p.tipo, p.nombre_norm, p.precio_lista, p.sku ${bloquear ? "for update of p" : ""}`, [tipo]);
+  const subir = (n: number) => Math.max(n, Math.round((n * (100 + d.pct)) / 100 / d.redondeo) * d.redondeo);
+  const ultimo = new Map<string, number>();
+  return r.rows.map((x) => {
+    let nueva = subir(x.lista);
+    if (!x.medios) {
+      const k = `${x.tipo}|${x.nombre_norm}`;
+      const previo = ultimo.get(k);
+      if (previo !== undefined && nueva <= previo) nueva = previo + d.redondeo;
+      ultimo.set(k, nueva);
+    }
+    const mediosNuevos = x.medios ? Object.fromEntries(Object.entries(x.medios).map(([m, v]) => [m, v === x.lista ? nueva : Math.min(nueva, subir(v as number))])) as PreciosMedio : null;
+    return { ...x, nueva, mediosNuevos };
+  });
+}
+
+export async function vistaAumento(d: DatosAumento) {
+  const c = (await calcular(pool, d)).filter((x) => x.nueva !== x.lista);
+  const conStock = c.filter((x) => x.stock > 0);
+  return {
+    prendas: c.length, conStock: conStock.length, unidades: conStock.reduce((s, x) => s + x.stock, 0),
+    ejemplos: [...conStock].sort((a, b) => b.stock - a.stock).slice(0, 12).map((x) => ({ sku: x.sku, nombre: x.nombre, antes: x.lista, despues: x.nueva, efectivoAntes: x.medios?.efectivo ?? null, efectivoDespues: x.mediosNuevos?.efectivo ?? null })),
+  };
+}
+
+const poner = (c: PoolClient, sku: string, lista: number, medios: PreciosMedio | null) =>
+  c.query("update productos set precio_lista = $2, precios_medio = $3 where sku = $1", [sku, lista, medios ? JSON.stringify(medios) : null]);
+
+// `esperadas` = las prendas que mostro la vista previa: si en el medio cambio algo, no se aplica.
+export async function aplicarAumento(d: DatosAumento, esperadas: number) {
+  return tx(async (c) => {
+    await c.query("select pg_advisory_xact_lock(hashtext('cambio-precios'))");
+    if ((await c.query("select 1 from cambios_precio where creado_en > now() - interval '2 minutes' and deshecho_en is null")).rowCount) {
+      return falla("Recién se aplicó un aumento. Esperá dos minutos y revisalo antes de aplicar otro.");
+    }
+    const cambios = (await calcular(c, d, true)).filter((x) => x.nueva !== x.lista);
+    if (!cambios.length) return falla("No hay ninguna prenda para aumentar.");
+    if (cambios.length !== esperadas) return falla("Cambió la lista de prendas desde la vista previa. Mirala de nuevo antes de aplicar.");
+    const u = usuarioEnCurso();
+    const id = (await c.query<{ id: number }>(
+      "insert into cambios_precio (pct, tipo, redondeo, productos, hecho_por, usuario_id) values ($1, $2, $3, $4, $5, $6) returning id::int as id",
+      [d.pct, (d.tipo ?? "").trim().toUpperCase() || null, d.redondeo, cambios.length, u?.nombre ?? "sistema", u?.id ?? null])).rows[0].id;
+    // De la mas cara a la mas barata: asi ninguna choca con otra que todavia no se actualizo.
+    for (const x of [...cambios].sort((a, b) => b.lista - a.lista)) {
+      await poner(c, x.sku, x.nueva, x.mediosNuevos);
+      await c.query("insert into cambio_precio_items (cambio_id, sku, lista_antes, lista_despues, medios_antes, medios_despues) values ($1, $2, $3, $4, $5, $6)",
+        [id, x.sku, x.lista, x.nueva, x.medios ? JSON.stringify(x.medios) : null, x.mediosNuevos ? JSON.stringify(x.mediosNuevos) : null]);
+    }
+    await auditar("aumento_precios", { id, pct: d.pct, tipo: d.tipo || "toda la ropa", redondeo: d.redondeo, prendas: cambios.length }, { db: c });
+    return { id, prendas: cambios.length };
+  });
+}
+
+// Solo se deshace el ultimo aumento vigente. Las prendas a las que despues se les cambio el precio a mano se dejan como estan.
+export async function deshacerAumento(id: number) {
+  return tx(async (c) => {
+    await c.query("select pg_advisory_xact_lock(hashtext('cambio-precios'))");
+    const ultimo = (await c.query<{ id: number }>("select id::int as id from cambios_precio where deshecho_en is null order by id desc limit 1")).rows[0];
+    if (!ultimo || ultimo.id !== id) return falla("Solo se puede deshacer el último aumento.");
+    const items = (await c.query<{ sku: string; antes: number; despues: number; medios: PreciosMedio | null }>(
+      "select sku, lista_antes as antes, lista_despues as despues, medios_antes as medios from cambio_precio_items where cambio_id = $1 order by lista_antes, sku", [id])).rows;
+    let vueltas = 0;
+    const sinTocar: string[] = [];
+    for (const x of items) {
+      const hoy = (await c.query<{ lista: number }>("select precio_lista as lista from productos where sku = $1 for update", [x.sku])).rows[0];
+      if (!hoy || hoy.lista !== x.despues) { sinTocar.push(x.sku); continue; }
+      await c.query("savepoint una");
+      try { await poner(c, x.sku, x.antes, x.medios); vueltas++; }
+      catch { await c.query("rollback to savepoint una"); sinTocar.push(x.sku); }
+    }
+    await c.query("update cambios_precio set deshecho_en = now(), deshecho_por = $2 where id = $1", [id, usuarioEnCurso()?.nombre ?? "sistema"]);
+    await auditar("aumento_deshecho", { id, prendas: vueltas, sinTocar: sinTocar.length }, { db: c });
+    return { prendas: vueltas, sinTocar };
+  });
+}
+
+export async function historialAumentos() {
+  const r = await pool.query<{ id: number; creado: Date; pct: number; categoria: string | null; redondeo: number; productos: number; por: string; deshecho: Date | null; deshecho_por: string | null }>(
+    `select c.id::int as id, c.creado_en as creado, c.pct::float8 as pct, t.nombre as categoria, c.redondeo, c.productos, c.hecho_por as por, c.deshecho_en as deshecho, c.deshecho_por
+     from cambios_precio c left join tipos t on t.codigo = c.tipo order by c.id desc limit 20`);
+  return r.rows.map((x) => ({ ...x, creado: x.creado.toISOString(), deshecho: x.deshecho?.toISOString() ?? null }));
+}

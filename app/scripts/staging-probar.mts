@@ -420,6 +420,8 @@ try {
       { nombre: `ZZ corta`, precio: 10000 },
       { nombre: `ZZ Remera oversize lisa negra con estampa grande`, precio: 36900 },
       { nombre: `ZZ Campera de abrigo`, precio: 126900 },
+      { nombre: `ZZ Campera parka impermeable con capucha desmontable y forro polar interior`, precio: 99900 },
+      { nombre: `ZZSuperextralargapalabrasinespacios remera`, precio: 15000 },
     ];
     for (const c of casos) {
       const precios = preciosDe(c.precio, mediosBase);
@@ -1003,6 +1005,98 @@ try {
     igual("Vista previa de prenda normal: encuentra la normal, no la unica", [vp3.sku, vp3.existe], [n2.sku, true]);
     const pu = await repo.productoPorSku(u1.sku);
     igual("Producto unico: conserva su efectivo a mano", pu?.preciosMedio?.efectivo, 30000);
+  });
+
+  // ---- Etiquetas impresas y Etiquetas por lote (migracion 034) ----
+  await paso("Etiquetas por lote", async () => {
+    const et = await import("../lib/etiquetas");
+    const E = (await repo.cargar({ categoria: "Remera", nombre: `ZZ Etiquetas ${sello}`, precio: 13000, cantidad: 5, reparto: { [LOCAL]: 3 } })).sku;
+    const enLote = async (sinEtiquetar: boolean) => (await et.paraEtiquetar({ sucursalId: "deposito", tipo: E.slice(0, 3), soloConStock: true, soloSinEtiquetar: sinEtiquetar })).filas.find((f) => f.sku === E);
+    const f0 = await enLote(true);
+    igual("Lote: prenda sin etiquetas aparece con su stock del Deposito", [f0?.stock, f0?.impresas], [2, 0]);
+    check("Lote: trae los precios de la etiqueta", !!f0 && f0.precios.length > 0 && f0.precios[0].valor === 13000, JSON.stringify(f0?.precios));
+    igual("Etiquetas: se anotan las de la Carga por sucursal", (await et.registrarEtiquetas("carga", [{ sku: E, sucursalId: "deposito", cantidad: 1 }, { sku: E, sucursalId: LOCAL, cantidad: 3 }])).etiquetas, 4);
+    const f1 = await enLote(true);
+    igual("Lote: cuenta solo las de esa sucursal (falta 1)", [f1?.stock, f1?.impresas], [2, 1]);
+    igual("Etiquetas: el lote anota las suyas", (await et.registrarEtiquetas("lote", [{ sku: E, sucursalId: "deposito", cantidad: 1 }])).etiquetas, 1);
+    check("Lote: ya etiquetada no aparece en 'solo sin etiquetar'", (await enLote(true)) === undefined);
+    igual("Lote: con 'solo con stock' sigue apareciendo con sus impresas", (await enLote(false))?.impresas, 2);
+    igual("Etiquetas: un codigo que no existe no se anota", (await et.registrarEtiquetas("lote", [{ sku: "ZZQ999999", sucursalId: "deposito", cantidad: 2 }])).etiquetas, 0);
+    await debeFallar("Etiquetas: origen invalido", () => et.registrarEtiquetas("otro" as "lote", [{ sku: E, sucursalId: null, cantidad: 1 }]), /Origen/);
+    await debeFallar("Etiquetas: sucursal inexistente", () => et.registrarEtiquetas("lote", [{ sku: E, sucursalId: "marte", cantidad: 1 }]), /Sucursal inexistente/);
+    await debeFallar("Lote: sucursal inexistente", () => et.paraEtiquetar({ sucursalId: "marte", soloConStock: true, soloSinEtiquetar: true }), /sucursal/);
+    let inmutable = false;
+    try { await pool.query("update etiquetas_impresas set cantidad = 99 where sku = $1", [E]); } catch (e) { inmutable = /no se editan/.test((e as Error).message); }
+    check("Etiquetas impresas: no se editan", inmutable);
+    const n = (await pool.query<{ n: number }>("select coalesce(sum(cantidad), 0)::int as n from etiquetas_impresas where sku = $1", [E])).rows[0].n;
+    igual("Etiquetas impresas: quedaron 5 anotadas", n, 5);
+    // Nombre largo: la segunda linea termina en "..." y entra en la etiqueta.
+    const largo = etiquetaTspl({ sku: E, nombre: "ZZ Campera parka impermeable con capucha desmontable y forro polar interior", precios: preciosDe(13000, mediosBase) }, 1)
+      .split("\r\n").filter((l) => l.startsWith("TEXT ")).map((l) => /^TEXT \d+,\d+,"\d",0,1,1,"(.*)"$/.exec(l)?.[1] ?? "");
+    check("Etiqueta con nombre largo: la 2da linea termina en '...'", largo[1]?.endsWith("...") && largo[1].length <= Math.floor((empresa.etiquetaMm.ancho * 8 - 32) / 12), largo.slice(0, 2).join(" | "));
+  });
+
+  await paso("Control de stock, aumento de precios y comision agregada", async () => {
+    const control = await import("../lib/control");
+    const precios = await import("../lib/precios");
+    const vv = await import("../lib/ventaVendedor");
+    const com = await import("../lib/comisiones");
+    const et = await import("../lib/etiquetas");
+    const DEPO = "deposito";
+    const cat = `Zzprecio${String(sello).slice(-6)}`;
+    const A1 = (await repo.cargar({ categoria: cat, nombre: "ZZ Subida", precio: 10000, cantidad: 6, reparto: {} })).sku;
+    const A2 = (await repo.cargar({ categoria: cat, nombre: "ZZ Subida", precio: 12000, cantidad: 2, reparto: {} })).sku;
+    const A3 = (await repo.cargar({ categoria: cat, nombre: "ZZ Unica", precio: 20000, cantidad: 1, reparto: {}, efectivoUnico: 14000 })).sku;
+    const tipo = A1.slice(0, 3);
+    const fila = async (sku: string) => (await control.listarControl(DEPO)).filas.find((f) => f.sku === sku)!;
+    await pool.query("update conteos set cerrado_en = now(), cerrado_por = 'ZZ' where sucursal_id = $1 and cerrado_en is null", [DEPO]);
+
+    // Control de stock
+    await control.contar(DEPO, A1, { sumar: 1 });
+    await control.contar(DEPO, A1, { sumar: 1 });
+    igual("Control: pickear dos veces cuenta 2 contra 6", [(await fila(A1)).contado, (await fila(A1)).diferencia], [2, -4]);
+    await control.contar(DEPO, A1, { fijar: 5 });
+    const vendida = await repo.registrarVenta(DEPO, [{ sku: A1, cant: 1 }], [{ medioId: "transferencia", monto: null }]);
+    const c = await control.corregir(DEPO, [A1]);
+    igual("Control: corregir aplica la diferencia y no pisa la venta hecha despues de contar", [c.corregidas, c.faltan, await stockDe(A1, DEPO)], [1, 1, 4]);
+    igual("Control: no se corrige dos veces", (await control.corregir(DEPO, [A1])).corregidas, 0);
+    await control.contar(DEPO, A2, { fijar: 3 });
+    await control.contar(DEPO, A2, { fijar: null });
+    igual("Control: sacar del conteo no toca el stock", [(await fila(A2)).contado, await stockDe(A2, DEPO)], [null, 2]);
+    await debeFallar("Control: codigo inexistente", () => control.contar(DEPO, "ZZZ999999", { sumar: 1 }), /No existe/);
+    igual("Control: terminar", (await control.terminar(DEPO)).prendas, 1);
+    await debeFallar("Control: no hay dos terminar", () => control.terminar(DEPO), /No hay un control/);
+
+    // Aumento de precios (solo la categoria de prueba)
+    await et.registrarEtiquetas("lote", [{ sku: A1, sucursalId: DEPO, cantidad: 4 }]);
+    await debeFallar("Aumento: porcentaje invalido", () => precios.vistaAumento({ pct: 0, tipo, redondeo: 100 }), /porcentaje/);
+    const vista = await precios.vistaAumento({ pct: 20, tipo, redondeo: 100 });
+    igual("Aumento: la vista previa cuenta las de la categoria", vista.prendas, 3);
+    await debeFallar("Aumento: si la lista cambio no se aplica", () => precios.aplicarAumento({ pct: 20, tipo, redondeo: 100 }, 99), /Cambió/);
+    const ap = await precios.aplicarAumento({ pct: 20, tipo, redondeo: 100 }, 3);
+    const p1 = (await repo.productoPorSku(A1))!, p2 = (await repo.productoPorSku(A2))!, p3 = (await repo.productoPorSku(A3))!;
+    igual("Aumento 20%: mismo nombre sin chocar y producto unico sube tambien el efectivo", [p1.precio, p2.precio, p3.precio, p3.preciosMedio?.efectivo], [12000, 14400, 24000, 16800]);
+    await debeFallar("Aumento: no se puede aplicar dos veces seguidas", () => precios.aplicarAumento({ pct: 20, tipo, redondeo: 100 }, 3), /Recién/);
+    igual("Etiqueta vieja: las impresas antes del aumento ya no cuentan", [(await fila(A1)).precioNuevo, (await fila(A1)).faltanEtiquetas], [true, 4]);
+    await et.registrarEtiquetas("control", [{ sku: A1, sucursalId: DEPO, cantidad: 4 }]);
+    igual("Etiqueta vieja: al reetiquetar se limpia", (await fila(A1)).precioNuevo, false);
+    check("Etiquetas por lote: despues del aumento la prenda vuelve a faltar", (await et.paraEtiquetar({ sucursalId: DEPO, tipo, soloConStock: true, soloSinEtiquetar: true })).filas.some((f) => f.sku === A2));
+    const des = await precios.deshacerAumento(ap.id);
+    igual("Deshacer: vuelven los precios de antes", [des.prendas, (await repo.productoPorSku(A1))!.precio, (await repo.productoPorSku(A3))!.preciosMedio?.efectivo], [3, 10000, 14000]);
+    igual("Deshacer: lo reetiquetado con precio nuevo queda marcado otra vez", (await fila(A1)).precioNuevo, true);
+    await debeFallar("Deshacer: no dos veces", () => precios.deshacerAumento(ap.id), /último/);
+
+    // Comision agregada despues
+    const vend = (await pool.query<{ id: number }>("insert into vendedores (nombre, sucursal_id) values ($1, $2) returning id::int as id", [`ZZ Papel ${sello}`, DEPO])).rows[0].id;
+    const lista = await vv.ventasParaVendedor(DEPO, "", vendida.codigo);
+    igual("Comision: la venta sin vendedor aparece por su codigo", lista.length, 1);
+    await debeFallar("Comision: venta de otro local", () => vv.asignarVendedor([vendida.codigo], vend, LOCAL), /es de/);
+    await vv.asignarVendedor([vendida.codigo], vend, DEPO);
+    const r = await com.comisiones({});
+    igual("Comision: suma en la semana del vendedor", r.porVendedor.find((x) => x.vendedorId === vend)?.neto, vendida.total);
+    const a = await pool.query("select 1 from auditoria where accion = 'comision_agregada' and detalle->>'venta' = $1", [vendida.codigo]);
+    igual("Comision: queda en la auditoria", a.rowCount, 1);
+    await pool.query("update vendedores set activo = false where id = $1", [vend]);
   });
 
   await paso("Controles de toda la base", async () => {

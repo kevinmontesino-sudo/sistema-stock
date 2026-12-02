@@ -1,11 +1,11 @@
 "use client";
 import { useEffect, useState } from "react";
 import { usePuede } from "@/components/SesionContext";
-import { ajustarEnCaminoProducto, ajustarStockProducto, buscarProductos, editarProducto, eliminarProducto, ingresosProducto, obtenerMediosPago, reimprimirEtiqueta, imprimirEtiquetasServidor } from "@/app/actions";
+import { ajustarEnCaminoProducto, ajustarStockProducto, buscarProductos, editarProducto, eliminarProducto, ingresosProducto, obtenerMediosPago, reimprimirEtiqueta } from "@/app/actions";
 import { Etiqueta } from "@/components/Etiqueta";
 import { empresa } from "@/lib/empresa.config";
-import { imprimirConAgente } from "@/lib/agenteImpresion";
-import { useDebounced, useModoEtiquetas, useAltoEtiqueta } from "@/lib/hooks";
+import { anotarEtiquetas, enviarEtiquetas } from "@/lib/enviarEtiquetas";
+import { useDebounced, useModoEtiquetas, useAltoEtiqueta, useSucursal } from "@/lib/hooks";
 import { fechaCorta, fmtMonto, nombreSucursal, pesos, precioDeMedio, preciosDe, soloDigitos, type MedioPago, type Producto } from "@/lib/util";
 
 type Panel = "editar" | "ajustar" | "ingresos" | "etiqueta" | null;
@@ -19,6 +19,7 @@ export default function Buscar() {
   const [cantEtiq, setCantEtiq] = useState("1");
   const cantidadEtiq = parseInt(cantEtiq) || 0;
   const [modoEtiq] = useModoEtiquetas(empresa.impresionEtiquetas);
+  const [sucursal] = useSucursal();
   const [altoEtiq, setAltoEtiq] = useAltoEtiqueta(empresa.etiquetaMm.alto, empresa.etiquetaAltos);
   const [q, setQ] = useState("");
   const dq = useDebounced(q);
@@ -71,18 +72,16 @@ export default function Buscar() {
     if (!r0.ok) { setOcupado(false); return setMensaje({ texto: r0.motivo, mala: true }); }
     const r = { ...r0, etiquetas: r0.etiquetas.map((e) => ({ ...e, altoMm: altoEtiq })) };
     try {
-      if (modoEtiq === "servidor") {
-        const s = await imprimirEtiquetasServidor(r.etiquetas);
-        if (!s.ok) throw new Error(s.motivo);
-      } else {
-        await imprimirConAgente(r.etiquetas);
-      }
+      // Como siempre en Buscar: "desde el servidor" o el agente de impresion (la ventana del navegador aca no se usa).
+      await enviarEtiquetas(r.etiquetas, modoEtiq === "servidor" ? "servidor" : "agente");
     } catch (e) {
       setOcupado(false);
       return setMensaje({ texto: e instanceof Error ? e.message : "No se pudo imprimir.", mala: true });
     }
     setOcupado(false);
     const n = r.etiquetas.length;
+    // Ya salieron: se anotan como impresas para la sucursal de la cuenta (si falla, la impresion igual quedo hecha).
+    void anotarEtiquetas("buscar", [{ sku: elegido.sku, cantidad: n }], sucursal);
     setMensaje({ texto: `${n} etiqueta${n === 1 ? "" : "s"} de ${elegido.nombre} enviada${n === 1 ? "" : "s"} a la impresora. El stock no cambió.`, mala: false });
     setPanel(null);
   }

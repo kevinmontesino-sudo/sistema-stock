@@ -11,6 +11,7 @@ import { empresa } from "@/lib/empresa.config";
 import { panelCompleto, validarParams } from "@/lib/informes";
 import { crearToken } from "@/lib/seguridad/token";
 import { listarConexiones, revocarConexion } from "@/lib/oauth";
+import * as precios from "@/lib/precios";
 import { crearPromo, desactivarPromo, descuentosEspeciales, listarPromos, type PromoNueva } from "@/lib/promosAdmin";
 import { listarTipos, retirosEmpresa } from "@/lib/repo";
 import * as repo from "@/lib/repo";
@@ -311,4 +312,19 @@ export async function contarCajaFuerteAccion(sucursal: string, contado: number, 
     await auditar("conteo_caja_fuerte", { sucursal: txt(sucursal), contado: Number(contado), diferencia: r.diferencia, motivo: txt(motivo) });
     return r;
   });
+}
+
+// ---- Aumento de precios (solo administradores) ----
+const datosAumento = (pct: number, tipo: string, redondeo: number) => ({ pct: Number(pct), tipo: typeof tipo === "string" ? tipo : "", redondeo: Number(redondeo) });
+export async function vistaAumentoPrecios(pct: number, tipo: string, redondeo: number) {
+  return admin(async () => ({ vista: await precios.vistaAumento(datosAumento(pct, tipo, redondeo)) }));
+}
+export async function aplicarAumentoPrecios(pct: number, tipo: string, redondeo: number, esperadas: number) {
+  return admin(async () => precios.aplicarAumento(datosAumento(pct, tipo, redondeo), Number(esperadas)));
+}
+export async function deshacerAumentoPrecios(id: number) {
+  return admin(async () => precios.deshacerAumento(Number(id)));
+}
+export async function aumentosHechos() {
+  return admin(async () => ({ aumentos: await precios.historialAumentos(), categorias: (await listarTipos()).filter((t) => t.usos > 0).map((t) => ({ codigo: t.codigo, nombre: t.nombre })) }));
 }

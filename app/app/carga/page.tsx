@@ -1,21 +1,38 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { cargarProducto, imprimirEtiquetasServidor, obtenerMediosPago, obtenerTipos, sugerirProductos, vistaPreviaCarga } from "@/app/actions";
+import { cargarProducto, obtenerMediosPago, obtenerTipos, sugerirProductos, vistaPreviaCarga } from "@/app/actions";
 import { Etiqueta, type DatosEtiqueta, type PrecioEtiqueta } from "@/components/Etiqueta";
 import { DEPOSITO, empresa, LOCALES } from "@/lib/empresa.config";
 import { redimensionar } from "@/lib/foto";
 import { imprimir } from "@/lib/imprimir";
 import { useDebounced, useModoEtiquetas, useAltoEtiqueta, type ModoEtiquetas, useAvanzado } from "@/lib/hooks";
-import { imprimirConAgente } from "@/lib/agenteImpresion";
-import { imprimirDirecto } from "@/lib/qz";
-import { trabajosTspl } from "@/lib/tspl";
+import { anotarEtiquetas, enviarEtiquetas, FalloImpresion } from "@/lib/enviarEtiquetas";
 import { capitalizar, fmtMonto, fechaCorta, nombreSucursal, nombreTipo, normalizar, pesos, precioMedio, preciosDe, soloDigitos, tipoDesdeNombre, type MedioPago, type Producto, type Reparto, type Tipo, textoPrecioEtiqueta } from "@/lib/util";
 
 type FilaLote = { sku: string; nombre: string; precio: number; precios: PrecioEtiqueta[]; ultimoIngreso: string; n: number; reparto: Reparto };
 type Vista = { clave: string; sku: string; existe: boolean; existente: { stockTotal: number; ultimoIngreso: string | null } | null; otrosPrecios: number[]; tipo: { codigo: string; nombre: string; nuevo: boolean } };
 
-const etiquetasDe = (p: { sku: string; nombre: string; precios: PrecioEtiqueta[] }, n: number, altoMm: number): DatosEtiqueta[] =>
-  Array.from({ length: n }, () => ({ sku: p.sku, nombre: p.nombre, precios: p.precios, altoMm }));
+// Etiqueta de la cola de la Carga: `suc` = sucursal a la que va esa prenda (lo repartido a cada local; el resto, el Depósito).
+// Sin `suc` (etiquetas de prueba) no se anota como impresa.
+type EtiquetaCarga = DatosEtiqueta & { suc?: string };
+const etiquetasDe = (p: { sku: string; nombre: string; precios: PrecioEtiqueta[] }, n: number, altoMm: number, rep: Reparto): EtiquetaCarga[] => {
+  const una = (suc: string) => ({ sku: p.sku, nombre: p.nombre, precios: p.precios, altoMm, suc });
+  const locales = LOCALES.flatMap((l) => Array.from({ length: Math.max(0, Math.min(rep[l.id] ?? 0, n)) }, () => una(l.id)));
+  return [...locales.slice(0, n), ...Array.from({ length: Math.max(0, n - locales.length) }, () => una(DEPOSITO))];
+};
+
+// Anota como impresas las etiquetas de la Carga que ya salieron, por prenda y sucursal (si falla, no molesta: solo queda sin anotar).
+function anotarCarga(cola: EtiquetaCarga[]) {
+  const n = new Map<string, { sku: string; sucursal: string; cantidad: number }>();
+  for (const e of cola) {
+    if (!e.suc) continue;
+    const k = `${e.suc}|${e.sku}`;
+    const f = n.get(k);
+    if (f) f.cantidad++;
+    else n.set(k, { sku: e.sku, sucursal: e.suc, cantidad: 1 });
+  }
+  void anotarEtiquetas("carga", [...n.values()]);
+}
 
 export default function Carga() {
   const [nombre, setNombre] = useState("");
@@ -35,14 +52,14 @@ export default function Carga() {
   const [error, setError] = useState("");
   const [guardando, setGuardando] = useState(false);
   const [lote, setLote] = useState<FilaLote[]>([]);
-  const [aImprimir, setAImprimir] = useState<DatosEtiqueta[]>([]);
+  const [aImprimir, setAImprimir] = useState<EtiquetaCarga[]>([]);
   const [sugerencias, setSugerencias] = useState<Producto[]>([]);
   const [sel, setSel] = useState(-1);
   const [verSug, setVerSug] = useState(true);
   const [vista, setVista] = useState<Vista | null>(null);
   const [modoEtiq, setModoEtiq] = useModoEtiquetas(empresa.impresionEtiquetas);
   const [altoEtiq, setAltoEtiq] = useAltoEtiqueta(empresa.etiquetaMm.alto, empresa.etiquetaAltos);
-  const [falloImpresion, setFalloImpresion] = useState<{ mensaje: string; cola: DatosEtiqueta[]; tspl: string } | null>(null);
+  const [falloImpresion, setFalloImpresion] = useState<{ mensaje: string; cola: EtiquetaCarga[]; tspl: string } | null>(null);
   const [okImpresion, setOkImpresion] = useState("");
   const nombreRef = useRef<HTMLInputElement>(null);
   const precioRef = useRef<HTMLInputElement>(null);
@@ -78,41 +95,18 @@ export default function Carga() {
       if (modoEtiq === "ventana") {
         imprimir(`${empresa.etiquetaMm.ancho}mm ${altoEtiq}mm`);
         setAImprimir([]);
-        return;
-      }
-      if (modoEtiq === "agente") {
-        setAImprimir([]);
-        try {
-          const impresora = await imprimirConAgente(cola);
-          setFalloImpresion(null);
-          setOkImpresion(`${cola.length} etiqueta${cola.length === 1 ? "" : "s"} enviada${cola.length === 1 ? "" : "s"} a «${impresora}»`);
-        } catch (e) {
-          setOkImpresion("");
-          setFalloImpresion({ mensaje: e instanceof Error ? e.message : "No se pudo imprimir.", cola, tspl: "" });
-        }
-        return;
-      }
-      if (modoEtiq === "servidor") {
-        setAImprimir([]);
-        const r = await imprimirEtiquetasServidor(cola);
-        if (r.ok) {
-          setFalloImpresion(null);
-          setOkImpresion(`${r.enviadas} etiqueta${r.enviadas === 1 ? "" : "s"} enviada${r.enviadas === 1 ? "" : "s"} a la impresora`);
-        } else {
-          setOkImpresion("");
-          setFalloImpresion({ mensaje: r.motivo, cola, tspl: "" });
-        }
+        anotarCarga(cola);
         return;
       }
       setAImprimir([]);
-      const trabajos = trabajosTspl(cola);
       try {
-        const impresora = await imprimirDirecto(trabajos);
+        const impresora = await enviarEtiquetas(cola, modoEtiq);
         setFalloImpresion(null);
         setOkImpresion(`${cola.length} etiqueta${cola.length === 1 ? "" : "s"} enviada${cola.length === 1 ? "" : "s"} a «${impresora}»`);
+        anotarCarga(cola);
       } catch (e) {
         setOkImpresion("");
-        setFalloImpresion({ mensaje: e instanceof Error ? e.message : "No se pudo imprimir.", cola, tspl: trabajos.join("\n---\n") });
+        setFalloImpresion({ mensaje: e instanceof Error ? e.message : "No se pudo imprimir.", cola, tspl: e instanceof FalloImpresion ? e.comando : "" });
       }
     }, 400);
     return () => clearTimeout(t);
@@ -181,7 +175,7 @@ export default function Carga() {
       }
       return [{ sku: p.sku, nombre: p.nombre, precio: p.precio, precios: preciosDe(p.precio, medios, p.preciosMedio), ultimoIngreso: p.ultimoIngreso, n: cant, reparto: rep }, ...l];
     });
-    setAImprimir((cola) => [...cola, ...etiquetasDe({ sku: p.sku, nombre: p.nombre, precios: preciosDe(p.precio, medios, p.preciosMedio) }, cant, altoEtiq)]);
+    setAImprimir((cola) => [...cola, ...etiquetasDe({ sku: p.sku, nombre: p.nombre, precios: preciosDe(p.precio, medios, p.preciosMedio) }, cant, altoEtiq, rep)]);
     setNombre("");
     setCatManual(undefined);
     obtenerTipos().then((t) => t.ok && setTipos(t.tipos));
@@ -454,7 +448,7 @@ export default function Carga() {
                   <td className="der">{f.n}</td>
                   <td className="aviso">{LOCALES.filter((l) => f.reparto[l.id]).map((l) => `${l.nombre} ${f.reparto[l.id]}`).join(" · ") || "—"}</td>
                   <td className="der">
-                    <button className="chico" onClick={() => setAImprimir((cola) => [...cola, ...etiquetasDe(f, f.n, altoEtiq)])}>Reimprimir</button>
+                    <button className="chico" onClick={() => setAImprimir((cola) => [...cola, ...etiquetasDe(f, f.n, altoEtiq, f.reparto)])}>Reimprimir</button>
                   </td>
                 </tr>
               ))}

@@ -16,7 +16,8 @@ function modulos(texto: string) {
   return (o.encodings ?? []).reduce((s, e) => s + e.data.length, 0);
 }
 
-// Parte el nombre en dos lineas por palabras: la primera con hasta `max1` letras (despues del SKU), la segunda recortada a `max2`.
+// Parte el nombre en dos lineas por palabras: la primera con hasta `max1` letras (despues del SKU), la segunda con hasta `max2`.
+// Si no entra todo, la segunda termina en "..." (la fuente de la impresora es ASCII: no hay "…").
 function partir(nombre: string, max1: number, max2: number) {
   const palabras = nombre.split(/\s+/).filter(Boolean);
   let primera = "";
@@ -26,8 +27,15 @@ function partir(nombre: string, max1: number, max2: number) {
     if (prueba.length > max1) break;
     primera = prueba;
   }
-  const resto = palabras.slice(i).join(" ").slice(0, max2);
-  return primera ? [primera, resto] : [nombre.slice(0, max2)];
+  let resto = palabras.slice(i).join(" ");
+  // Primera palabra larguisima: se corta ahi (antes la etiqueta quedaba sin el SKU escrito).
+  if (!primera) {
+    const todo = palabras.join(" ");
+    primera = todo.slice(0, max1);
+    resto = todo.slice(max1).trim();
+  }
+  if (resto.length > max2) resto = resto.slice(0, max2 - 3).trimEnd() + "...";
+  return [primera, resto];
 }
 
 // Arma el trabajo de impresion de una etiqueta en TSPL. El codigo de barras lo dibuja la propia impresora.

@@ -8,7 +8,7 @@ export const NOMBRE_ROL: Record<Rol, string> = { admin: "Administrador", encarga
 // Que puede hacer cada rol. TODA accion del servidor pide uno de estos permisos: es el unico lugar para ajustarlos.
 export type Permiso =
   | "catalogo" | "vender" | "recibir" | "devolver" | "deshacer_recepcion" | "cargar" | "imprimir_etiquetas"
-  | "mover" | "cancelar_envio" | "ver_totales" | "remito" | "editar_producto" | "ajustar_stock" | "eliminar_producto" | "descuento_especial" | "anular_venta" | "retiro_empresa" | "compra_empleado" | "cuentas_mayoristas" | "admin";
+  | "mover" | "cancelar_envio" | "ver_totales" | "remito" | "editar_producto" | "ajustar_stock" | "eliminar_producto" | "descuento_especial" | "anular_venta" | "retiro_empresa" | "compra_empleado" | "cuentas_mayoristas" | "control_stock" | "admin";
 
 const TODOS: Rol[] = ["admin", "encargado", "vendedor", "deposito"];
 export const PERMISOS: Record<Permiso, Rol[]> = {
@@ -18,7 +18,8 @@ export const PERMISOS: Record<Permiso, Rol[]> = {
   devolver: ["admin", "encargado", "deposito"],       // emitir notas de credito (el vendedor solo las usa al cobrar)
   deshacer_recepcion: ["admin", "encargado"],
   cargar: ["admin", "deposito"],                      // cargar mercaderia nueva
-  imprimir_etiquetas: ["admin", "deposito"],
+  imprimir_etiquetas: TODOS,                           // los locales tienen etiquetadora: reetiquetan lo suyo
+  control_stock: TODOS,                                // contar y corregir el stock de SU sucursal (queda como ajuste y en la auditoria)
   mover: ["admin", "deposito", "encargado"],          // enviar stock a otras sucursales
   cancelar_envio: ["admin", "deposito"],
   ver_totales: ["admin", "encargado", "deposito"],    // stock y totales de una sucursal

@@ -3,7 +3,7 @@ import { puede, type Permiso, type Rol } from "./seguridad/permisos";
 // El sistema se organiza en 3 momentos de la mercaderia (mas la oficina). Cada cuenta ve solo lo que puede usar,
 // en el orden que mas le sirve. Es solo navegacion: los permisos los exige siempre el servidor.
 export type ItemMenu = { href: string; texto: string; ayuda: string; permiso: Permiso };
-export type Momento = { id: "cargar" | "distribuir" | "vender" | "oficina"; titulo: string; icono: string; items: ItemMenu[] };
+export type Momento = { id: "cargar" | "distribuir" | "control" | "vender" | "oficina"; titulo: string; icono: string; items: ItemMenu[] };
 
 export const MOMENTOS: Momento[] = [
   {
@@ -23,6 +23,13 @@ export const MOMENTOS: Momento[] = [
     ],
   },
   {
+    id: "control", titulo: "Control", icono: "📋",
+    items: [
+      { href: "/control-stock", texto: "Control de stock", ayuda: "Contar, corregir y reetiquetar prenda por prenda", permiso: "control_stock" },
+      { href: "/etiquetas", texto: "Etiquetas por lote", ayuda: "Imprimir de una vez las etiquetas que faltan", permiso: "imprimir_etiquetas" },
+    ],
+  },
+  {
     id: "vender", titulo: "Vender", icono: "💵",
     items: [
       { href: "/venta", texto: "Venta", ayuda: "Escanear y cobrar", permiso: "vender" },
@@ -30,6 +37,7 @@ export const MOMENTOS: Momento[] = [
       { href: "/devolucion", texto: "Cambio o devolución", ayuda: "Nota de crédito con el ticket", permiso: "devolver" },
       { href: "/empleado", texto: "Compra de empleado", ayuda: "Prendas que se lleva un empleado: a su cuenta", permiso: "compra_empleado" },
       { href: "/mayoristas", texto: "Clientes mayoristas", ayuda: "Cuentas de los clientes por teléfono (a cuenta): deuda, cobros y comisión", permiso: "cuentas_mayoristas" },
+      { href: "/agregar-comision", texto: "Agregar comisión", ayuda: "Poner el vendedor a ventas que quedaron sin vendedor", permiso: "vender" },
       { href: "/cierre-parcial", texto: "Guardar en caja fuerte", ayuda: "Cierre parcial: la plata sale de la caja del día y va a la caja fuerte; también la salida de caja fuerte", permiso: "vender" },
       { href: "/cierre", texto: "Cierre de caja", ayuda: "Contar la plata y cerrar el día", permiso: "vender" },
     ],
@@ -45,6 +53,7 @@ export const MOMENTOS: Momento[] = [
       { href: "/admin/caja-fuerte", texto: "Caja fuerte", ayuda: "Cuánta plata hay y quién retiró efectivo", permiso: "admin" },
       { href: "/admin/comisiones", texto: "Comisiones", ayuda: "Cuánto lleva cada vendedor por semana", permiso: "admin" },
       { href: "/admin/promos", texto: "Promos", ayuda: "3x2 y descuentos por local y fecha", permiso: "admin" },
+      { href: "/admin/precios", texto: "Aumentar precios", ayuda: "Subir todo un porcentaje", permiso: "admin" },
       { href: "/admin/accesos", texto: "Accesos API", ayuda: "Llaves para informes y promos", permiso: "admin" },
     ],
   },
@@ -52,10 +61,10 @@ export const MOMENTOS: Momento[] = [
 
 // Un local arranca por vender; el deposito y la oficina, por cargar.
 const ORDEN: Record<Rol, Momento["id"][]> = {
-  admin: ["cargar", "distribuir", "vender", "oficina"],
-  deposito: ["cargar", "distribuir", "vender", "oficina"],
-  encargado: ["vender", "distribuir", "cargar", "oficina"],
-  vendedor: ["vender", "distribuir", "cargar", "oficina"],
+  admin: ["cargar", "distribuir", "control", "vender", "oficina"],
+  deposito: ["cargar", "distribuir", "control", "vender", "oficina"],
+  encargado: ["vender", "distribuir", "control", "cargar", "oficina"],
+  vendedor: ["vender", "distribuir", "control", "cargar", "oficina"],
 };
 
 export function menuDe(rol: Rol, permisos?: Permiso[]): Momento[] {
