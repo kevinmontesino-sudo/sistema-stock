@@ -29,7 +29,7 @@ export async function iniciarSesion(_: EstadoForm, fd: FormData): Promise<Estado
     return { error: "Demasiados intentos fallidos. Esperá 15 minutos e intentá de nuevo.", ...conservar };
   }
 
-  const r = await pool.query<{ id: number; password_hash: string; rol: "admin" | "encargado" | "vendedor" | "deposito"; activo: boolean; totp_activo: boolean; debe: boolean }>(
+  const r = await pool.query<{ id: number; password_hash: string; rol: "admin" | "encargado" | "vendedor" | "deposito" | "separador"; activo: boolean; totp_activo: boolean; debe: boolean }>(
     "select id::int as id, password_hash, rol, activo, totp_activo, debe_cambiar_clave as debe from usuarios where lower(email) = $1", [email],
   );
   const u = r.rows[0];

@@ -1,7 +1,7 @@
 import { requerirPermiso } from "@/lib/seguridad/guardia";
 
-// Checklist del Deposito: solo Deposito y admins.
+// Checklist del Deposito: Deposito, admins y quien entra desde la ficha a separar.
 export default async function Layout({ children }: { children: React.ReactNode }) {
-  await requerirPermiso("cancelar_envio");
+  await requerirPermiso("separar");
   return children;
 }

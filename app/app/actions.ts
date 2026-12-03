@@ -124,7 +124,18 @@ export async function cargarProducto(a: {
 
 // Checklist del Deposito (lo que ingreso, para separarlo por local).
 export async function listarReparto(periodo: string) {
-  return seguro("cancelar_envio", async () => ({ filas: await listaReparto(periodo === "semana" || periodo === "todo" ? periodo : "hoy") }));
+  return seguro("separar", async () => ({ filas: await listaReparto(periodo === "semana" || periodo === "todo" ? periodo : "hoy") }));
+}
+
+// Guardar del checklist: SIEMPRE sale del Deposito y va solo a los locales (es lo unico que puede hacer un separador).
+export async function separarPrenda(sku: string, r: Reparto) {
+  return seguro("separar", async () => {
+    const destinos = reparto(r);
+    if (Object.keys(destinos).some((k) => k === DEPOSITO)) throw new repo.ErrorNegocio("Se separa solo para los locales.");
+    await repo.mover(txt(sku), DEPOSITO, destinos);
+    await auditar("envio", { sku: txt(sku), desde: DEPOSITO, reparto: destinos, via: "checklist" });
+    return {};
+  });
 }
 
 export async function moverStock(sku: string, desde: string, r: Reparto) {

@@ -1,14 +1,14 @@
 import { DEPOSITO } from "../empresa.config";
 
 // Roles: admin (Kevin y Cesar), encargado (jefe de un local), vendedor (cajero de un local), deposito.
-export type Rol = "admin" | "encargado" | "vendedor" | "deposito";
-export const ROLES: Rol[] = ["admin", "encargado", "vendedor", "deposito"];
-export const NOMBRE_ROL: Record<Rol, string> = { admin: "Administrador", encargado: "Encargado de local", vendedor: "Vendedor", deposito: "Depósito" };
+export type Rol = "admin" | "encargado" | "vendedor" | "deposito" | "separador";
+export const ROLES: Rol[] = ["admin", "encargado", "vendedor", "deposito", "separador"];
+export const NOMBRE_ROL: Record<Rol, string> = { admin: "Administrador", encargado: "Encargado de local", vendedor: "Vendedor", deposito: "Depósito", separador: "Solo separar mercadería" };
 
 // Que puede hacer cada rol. TODA accion del servidor pide uno de estos permisos: es el unico lugar para ajustarlos.
 export type Permiso =
   | "catalogo" | "vender" | "recibir" | "devolver" | "deshacer_recepcion" | "cargar" | "imprimir_etiquetas"
-  | "mover" | "cancelar_envio" | "ver_totales" | "remito" | "editar_producto" | "ajustar_stock" | "eliminar_producto" | "descuento_especial" | "anular_venta" | "retiro_empresa" | "compra_empleado" | "cuentas_mayoristas" | "control_stock" | "cambiar_precios" | "admin";
+  | "mover" | "cancelar_envio" | "ver_totales" | "remito" | "editar_producto" | "ajustar_stock" | "eliminar_producto" | "descuento_especial" | "anular_venta" | "retiro_empresa" | "compra_empleado" | "cuentas_mayoristas" | "control_stock" | "cambiar_precios" | "separar" | "admin";
 
 const TODOS: Rol[] = ["admin", "encargado", "vendedor", "deposito"];
 export const PERMISOS: Record<Permiso, Rol[]> = {
@@ -33,6 +33,7 @@ export const PERMISOS: Record<Permiso, Rol[]> = {
   retiro_empresa: TODOS,                              // sacar prendas sin cobrar como regalo de la empresa (no es venta; lo ve la oficina)
   compra_empleado: TODOS,                             // prendas que se lleva un empleado: baja del stock de SU local y se carga a su cuenta corriente en la ficha (cualquier cuenta)
   cuentas_mayoristas: ["admin", "deposito"],          // clientes mayoristas del Deposito: venta a cuenta, pagos, estado de cuenta (los locales no lo ven)
+  separar: ["admin", "deposito", "separador"],        // checklist del Deposito: separar lo que ingreso (el separador no puede NADA mas)
   admin: ["admin"],                                   // usuarios, auditoria, informes, promos
 };
 
@@ -48,6 +49,6 @@ export function origenesStock(rol: Rol, sucursalId: string | null): string[] | n
 
 export function sucursalFija(rol: Rol, sucursalId: string | null): string | null {
   if (rol === "admin") return null;
-  if (rol === "deposito") return DEPOSITO;
+  if (rol === "deposito" || rol === "separador") return DEPOSITO;
   return sucursalId;
 }

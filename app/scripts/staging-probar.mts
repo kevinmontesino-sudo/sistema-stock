@@ -1184,6 +1184,46 @@ try {
     check("Reparto: la vista de todo el deposito la incluye", (await listaReparto("todo")).some((f) => f.sku === sku));
   });
 
+  await paso("Entrada desde la ficha para separar", async () => {
+    const sep = await import("../lib/separadores");
+    const { puede, sucursalFija, permisosDe } = await import("../lib/seguridad/permisos");
+    const { createHmac, randomBytes } = await import("node:crypto");
+    const antes = process.env.PASE_SEPARAR_SECRET;
+    const clave = randomBytes(32).toString("hex");
+    process.env.PASE_SEPARAR_SECRET = clave;
+    const ahora = () => Math.floor(Date.now() / 1000);
+    const idFicha = 900000 + (Number(String(sello).slice(-5)) || 1);
+    const pase = (extra: Record<string, unknown> = {}, k = clave) => {
+      const d = Buffer.from(JSON.stringify({ destino: "separar", empleadoId: idFicha, nombre: "ZZ Separa", exp: ahora() + 60, nonce: randomBytes(16).toString("hex"), ...extra })).toString("base64url");
+      return `${d}.${createHmac("sha256", k).update(d).digest("base64url")}`;
+    };
+    const motivo = async (p: string) => { const r = await sep.recibirPase(p, null); return "error" in r ? r.error : "entra"; };
+    check("Pase: sin estar habilitado no entra", /habilitado/.test(await motivo(pase())));
+    await sep.ponerSeparador({ fichaId: idFicha, nombre: `ZZ Separa ${sello}`, sucursal: "Zelarrayan", habilitado: true });
+    const bueno = pase();
+    const r = await sep.recibirPase(bueno, null);
+    check("Pase: habilitado, entrega codigo de entrada", "entrada" in r);
+    const entrada = "entrada" in r ? r.entrada : "";
+    const uid = await sep.canjearEntrada(entrada);
+    const u = (await pool.query<{ rol: string; hash: string }>("select rol, password_hash as hash from usuarios where id = $1", [uid])).rows[0];
+    igual("Pase: entra con un usuario de solo separar y sin contrasena", [u?.rol, u?.hash], ["separador", "sin-clave"]);
+    igual("Pase: el codigo de entrada sirve una sola vez", await sep.canjearEntrada(entrada), null);
+    check("Pase: no se puede usar dos veces", /ya se usó/.test(await motivo(bueno)));
+    check("Pase: firmado con otra clave no vale", /no es válido/.test(await motivo(pase({}, randomBytes(32).toString("hex")))));
+    check("Pase: vencido no vale", /venció/.test(await motivo(pase({ exp: ahora() - 60 }))));
+    check("Pase: con vencimiento lejano no vale", /venció/.test(await motivo(pase({ exp: ahora() + 3600 }))));
+    check("Pase: para otra cosa no vale", /no es válido/.test(await motivo(pase({ destino: "caja" }))));
+    check("Pase: datos cambiados despues de firmar no valen", /no es válido/.test(await motivo(`x${pase()}`)));
+    process.env.PASE_SEPARAR_SECRET = "";
+    check("Pase: sin la clave en el servidor no entra nadie", /Falta configurar/.test(await motivo(pase())));
+    process.env.PASE_SEPARAR_SECRET = clave;
+    await sep.ponerSeparador({ fichaId: idFicha, nombre: `ZZ Separa ${sello}`, sucursal: "Zelarrayan", habilitado: false });
+    check("Pase: al destildarlo ya no entra", /habilitado/.test(await motivo(pase())));
+    igual("Separador: lo UNICO que puede es separar", permisosDe("separador"), ["separar"]);
+    igual("Separador: queda fijo en el Deposito; los locales no separan", [sucursalFija("separador", null), puede("encargado", "separar"), puede("vendedor", "separar"), puede("deposito", "separar")], ["deposito", false, false, true]);
+    process.env.PASE_SEPARAR_SECRET = antes ?? "";
+  });
+
   await paso("Controles de toda la base", async () => {
     const q = async (sql: string) => (await pool.query<{ n: number }>(sql)).rows[0].n;
     igual("Toda venta: pagos = total", await q(`select count(*)::int as n from ventas v

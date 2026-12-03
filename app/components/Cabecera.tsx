@@ -86,7 +86,7 @@ export function Cabecera() {
               Opciones avanzadas
             </label>
             <span className="rotulo">Muestra ajustes extra (por ejemplo, armar envíos a mano). Apagado es más simple.</span>
-            <Link href="/cuenta/clave">Cambiar contraseña</Link>
+            {sesion.rol !== "separador" && <Link href="/cuenta/clave">Cambiar contraseña</Link>}
             <form action={cerrarSesionAccion}><button className="chico" type="submit">Salir</button></form>
           </div>
         </details>

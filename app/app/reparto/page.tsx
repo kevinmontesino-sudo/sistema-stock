@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
-import { listarReparto, moverStock } from "@/app/actions";
-import { DEPOSITO, empresa } from "@/lib/empresa.config";
+import { listarReparto, separarPrenda } from "@/app/actions";
+import { empresa } from "@/lib/empresa.config";
 import type { FilaReparto, PeriodoReparto } from "@/lib/reparto";
 import { nombreSucursal, pesos } from "@/lib/util";
 
@@ -48,7 +48,7 @@ export default function Reparto() {
     if (!total) return setMsg({ texto: `Poné cuántas de ${f.nombre} van a cada local.`, mala: true });
     if (total > f.hay) return setMsg({ texto: `${f.nombre}: querés mandar ${total} y en el Depósito hay ${f.hay}.`, mala: true });
     setGuardando(f.sku);
-    const r = await moverStock(f.sku, DEPOSITO, reparto);
+    const r = await separarPrenda(f.sku, reparto);
     setGuardando(null);
     if (!r.ok) { setVersion((v) => v + 1); return setMsg({ texto: r.motivo, mala: true }); }
     setPuesto((p) => { const n = { ...p }; delete n[f.sku]; return n; });

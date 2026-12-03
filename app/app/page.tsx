@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { Logo } from "@/components/Logo";
 import { menuDe } from "@/lib/menu";
 import { requerirUsuario } from "@/lib/seguridad/guardia";
@@ -7,6 +8,7 @@ import { requerirUsuario } from "@/lib/seguridad/guardia";
 // pendientes aparecen arriba, en la cabecera, en todas las pantallas.
 export default async function Inicio() {
   const u = await requerirUsuario();
+  if (u.rol === "separador") redirect("/reparto");
   const menu = menuDe(u.rol);
   return (
     <>

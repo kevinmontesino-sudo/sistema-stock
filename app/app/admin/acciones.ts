@@ -312,3 +312,27 @@ export async function contarCajaFuerteAccion(sucursal: string, contado: number, 
     return r;
   });
 }
+
+// ---- Quien separa mercaderia entrando desde la ficha ----
+export async function listarSeparadores() {
+  return admin(async () => {
+    const { separadores } = await import("@/lib/separadores");
+    const { empleadosActivos } = await import("@/lib/ficha");
+    const { secretoPase } = await import("@/lib/pase");
+    const puestos = new Map((await separadores()).map((s) => [s.fichaId, s]));
+    let aviso: string | null = null;
+    let empleados: { id: number; nombre: string; sucursal: string }[] = [];
+    try { empleados = await empleadosActivos(true); } catch (e) { aviso = e instanceof Error ? e.message : "No se pudo consultar la ficha."; }
+    const filas = empleados.map((e) => ({ fichaId: e.id, nombre: e.nombre, sucursal: e.sucursal, habilitado: puestos.get(e.id)?.habilitado ?? false }));
+    // Los que ya estaban tildados y no vienen en la ficha (baja o sin conexion) siguen a la vista para poder sacarlos.
+    for (const s of puestos.values()) if (s.habilitado && !empleados.some((e) => e.id === s.fichaId)) filas.push(s);
+    filas.sort((a, b) => Number(b.habilitado) - Number(a.habilitado) || a.sucursal.localeCompare(b.sucursal) || a.nombre.localeCompare(b.nombre));
+    return { filas, aviso, configurada: secretoPase().length >= 32 };
+  });
+}
+export async function ponerSeparadorAccion(a: { fichaId: number; nombre: string; sucursal: string; habilitado: boolean }) {
+  return admin(async () => {
+    const { ponerSeparador } = await import("@/lib/separadores");
+    return ponerSeparador({ fichaId: Number(a?.fichaId), nombre: String(a?.nombre ?? ""), sucursal: String(a?.sucursal ?? ""), habilitado: a?.habilitado === true });
+  });
+}

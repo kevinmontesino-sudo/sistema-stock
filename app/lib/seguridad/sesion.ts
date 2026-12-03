@@ -14,10 +14,12 @@ const POLITICA = {
   admin: { absoluta: 8 * HORA, inactividad: 2 * HORA },
   // Cuentas de local: la PC del mostrador queda logueada (cookie persistente de 30 dias; un mes aunque no se use).
   otros: { absoluta: 30 * 24 * HORA, inactividad: 30 * 24 * HORA },
+  // Entrada desde la ficha para separar: un turno; despues vuelve a entrar desde la ficha.
+  separador: { absoluta: 12 * HORA, inactividad: 12 * HORA },
   pendiente: { absoluta: 10 * 60, inactividad: 10 * 60 }, // entre la clave y el codigo de doble verificacion
 };
 export type Fase = "2fa_pendiente" | "2fa_alta" | "activa";
-const politica = (rol: Rol, fase: Fase) => (fase !== "activa" ? POLITICA.pendiente : rol === "admin" ? POLITICA.admin : POLITICA.otros);
+const politica = (rol: Rol, fase: Fase) => (fase !== "activa" ? POLITICA.pendiente : rol === "admin" ? POLITICA.admin : rol === "separador" ? POLITICA.separador : POLITICA.otros);
 
 export const huella = (token: string) => createHash("sha256").update(token).digest("hex");
 

@@ -14,7 +14,9 @@ export function proxy(req: NextRequest) {
   const esApiInformes = pathname === "/api/informes" || pathname === "/api/promos" || pathname === "/api/stock" || pathname === "/api/comisiones" || pathname === "/api/precios";
   // MCP remoto y su login OAuth: los llaman Claude/ChatGPT sin cookie (se autentican con su token). /conectar SI pide sesion.
   const esConector = pathname === "/mcp" || pathname.startsWith("/oauth/") || pathname.startsWith("/.well-known/");
-  if (!hayCookie && !esLogin && !esAccion && !esApiInformes && !esConector) {
+  // Entrada desde la ficha para separar mercaderia: llega sin cookie y se autentica con su pase firmado.
+  const esPase = pathname === "/separar/entrar" || pathname === "/separar/listo";
+  if (!hayCookie && !esLogin && !esAccion && !esApiInformes && !esConector && !esPase) {
     const url = req.nextUrl.clone();
     url.pathname = "/login";
     url.search = "";

@@ -17,7 +17,7 @@ export const MOMENTOS: Momento[] = [
   {
     id: "distribuir", titulo: "Distribuir", icono: "🚚",
     items: [
-      { href: "/reparto", texto: "Depósito", ayuda: "Separar lo que ingresó para cada local", permiso: "cancelar_envio" },
+      { href: "/reparto", texto: "Depósito", ayuda: "Separar lo que ingresó para cada local", permiso: "separar" },
       { href: "/mover", texto: "Enviar", ayuda: "Mandar prendas a otro local", permiso: "mover" },
       { href: "/ingreso", texto: "Recibir", ayuda: "Confirmar lo que te mandaron", permiso: "recibir" },
       // Pantalla del deposito (stock guardado y envios que salieron de ahi): no es para los locales.
@@ -56,6 +56,7 @@ export const MOMENTOS: Momento[] = [
       { href: "/admin/comisiones", texto: "Comisiones", ayuda: "Cuánto lleva cada vendedor por semana", permiso: "admin" },
       { href: "/admin/promos", texto: "Promos", ayuda: "3x2 y descuentos por local y fecha", permiso: "admin" },
       { href: "/admin/precios", texto: "Precios", ayuda: "Aumentar toda la ropa o prendas elegidas", permiso: "admin" },
+      { href: "/admin/separar", texto: "Quién separa", ayuda: "Empleados que entran desde la ficha a separar mercadería", permiso: "admin" },
       { href: "/admin/accesos", texto: "Accesos API", ayuda: "Llaves para informes y promos", permiso: "admin" },
     ],
   },
@@ -67,6 +68,7 @@ const ORDEN: Record<Rol, Momento["id"][]> = {
   deposito: ["cargar", "distribuir", "control", "vender", "oficina"],
   encargado: ["vender", "distribuir", "control", "cargar", "oficina"],
   vendedor: ["vender", "distribuir", "control", "cargar", "oficina"],
+  separador: ["distribuir"],
 };
 
 export function menuDe(rol: Rol, permisos?: Permiso[]): Momento[] {
