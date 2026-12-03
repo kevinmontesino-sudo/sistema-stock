@@ -1167,6 +1167,23 @@ try {
     await pool.query("update vendedores set activo = false where id = $1", [vend]);
   });
 
+  await paso("Checklist del Deposito", async () => {
+    const { listaReparto } = await import("../lib/reparto");
+    const DEPO = "deposito";
+    const cat = `Zzrepar${String(sello).slice(-6)}`;
+    const sku = (await repo.cargar({ categoria: cat, nombre: "ZZ Reparto", precio: 12345, cantidad: 10, reparto: {} })).sku;
+    const fila = async () => (await listaReparto("hoy")).find((f) => f.sku === sku)!;
+    const antes = await fila();
+    igual("Reparto: lo cargado hoy aparece para separar", [antes.llego, antes.hay, antes.enviado], [10, 10, {}]);
+    await repo.mover(sku, DEPO, { [LOCAL]: 4 });
+    const despues = await fila();
+    igual("Reparto: despues de guardar queda lo enviado", [despues.hay, despues.enviado], [6, { [LOCAL]: 4 }]);
+    const t = (await repo.listarPendientes(LOCAL)).find((x) => x.sku === sku)!;
+    await repo.devolverTraslado(t.id);
+    igual("Reparto: un envio devuelto no cuenta como separado", [(await fila()).hay, (await fila()).enviado], [10, {}]);
+    check("Reparto: la vista de todo el deposito la incluye", (await listaReparto("todo")).some((f) => f.sku === sku));
+  });
+
   await paso("Controles de toda la base", async () => {
     const q = async (sql: string) => (await pool.query<{ n: number }>(sql)).rows[0].n;
     igual("Toda venta: pagos = total", await q(`select count(*)::int as n from ventas v

@@ -7,6 +7,7 @@ import * as etiquetas from "@/lib/etiquetas";
 import * as control from "@/lib/control";
 import * as precios from "@/lib/precios";
 import * as ventaVendedor from "@/lib/ventaVendedor";
+import { listaReparto } from "@/lib/reparto";
 import { nombreSucursal, preciosDe, type Reparto } from "@/lib/util";
 import { DEPOSITO, empresa } from "@/lib/empresa.config";
 import type { DatosEtiqueta } from "@/components/Etiqueta";
@@ -119,6 +120,11 @@ export async function cargarProducto(a: {
     await auditar("carga", { sku: producto.sku, nombre: producto.nombre, precio: producto.precio, cantidad: ent(a.cantidad), reparto: reparto(a.reparto), ...(producto.preciosMedio ? { preciosMedio: producto.preciosMedio } : {}) });
     return { producto };
   });
+}
+
+// Checklist del Deposito (lo que ingreso, para separarlo por local).
+export async function listarReparto(periodo: string) {
+  return seguro("cancelar_envio", async () => ({ filas: await listaReparto(periodo === "semana" || periodo === "todo" ? periodo : "hoy") }));
 }
 
 export async function moverStock(sku: string, desde: string, r: Reparto) {

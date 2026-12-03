@@ -17,6 +17,7 @@ export const MOMENTOS: Momento[] = [
   {
     id: "distribuir", titulo: "Distribuir", icono: "🚚",
     items: [
+      { href: "/reparto", texto: "Depósito", ayuda: "Separar lo que ingresó para cada local", permiso: "cancelar_envio" },
       { href: "/mover", texto: "Enviar", ayuda: "Mandar prendas a otro local", permiso: "mover" },
       { href: "/ingreso", texto: "Recibir", ayuda: "Confirmar lo que te mandaron", permiso: "recibir" },
       // Pantalla del deposito (stock guardado y envios que salieron de ahi): no es para los locales.
