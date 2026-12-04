@@ -1,5 +1,5 @@
 import { lineasTicket } from "./ticketLineas";
-import { DIAS_DEVOLUCION, nombreSucursal, pesos } from "./util";
+import { CAMBIO_FIESTAS, DIAS_DEVOLUCION, esCompraDeFiestas, nombreSucursal, pesos } from "./util";
 import type { DatosTicket } from "@/components/Ticket";
 
 // Contenido del ticket de venta como una lista de renglones. Lo usan la impresora de rollo (escpos.ts) y el PDF para WhatsApp
@@ -23,6 +23,12 @@ export const limiteCambio = (iso: string, dias: number = DIAS_DEVOLUCION) => {
   const t = new Date(new Date(iso).getTime() + dias * 86_400_000);
   return `${dos(t.getDate())}/${dos(t.getMonth() + 1)}/${t.getFullYear()}`;
 };
+// Lo que dice el ticket sobre el plazo de cambio (igual en la impresora, el PDF y la pantalla).
+export function textoCambio(fecha: string, dias: number = DIAS_DEVOLUCION) {
+  const fiestas = esCompraDeFiestas(fecha);
+  const hasta = fiestas ? CAMBIO_FIESTAS.hasta.split("-").reverse().join("/") : limiteCambio(fecha, dias);
+  return { titulo: fiestas ? "Cambios durante todo ENERO" : `Cambios por ${dias} días`, hasta: `Hasta el ${hasta} presentando este ticket.` };
+}
 export const TEXTO_REGALO = {
   titulo: "TICKET DE REGALO", dedicatoria: "Alguien pensó en vos y te eligió esto con mucho cariño",
   importe: "IMPORTE", valor: "INVALUABLE", despedida: "¡Que lo disfrutes!",
@@ -96,7 +102,8 @@ export function renglonesVenta(venta: DatosTicket): Renglon[] {
   if (todoSinCambio) r.push({ t: "centro", s: "VENTA SIN CAMBIO", negrita: true });
   else {
     const dias = venta.regalo ? venta.plazoRegalo ?? DIAS_DEVOLUCION : DIAS_DEVOLUCION;
-    r.push({ t: "centro", s: `Cambios por ${dias} días`, negrita: true }, { t: "centro", s: `Hasta el ${limiteCambio(venta.fecha, dias)} presentando este ticket.` });
+    const cambio = textoCambio(venta.fecha, dias);
+    r.push({ t: "centro", s: cambio.titulo, negrita: true }, { t: "centro", s: cambio.hasta });
     if (sinCambio) r.push({ t: "centro", s: "Las prendas marcadas SIN CAMBIO no tienen cambio." });
   }
   if (venta.regalo) r.push({ t: "linea", s: "" }, { t: "centro", s: TEXTO_REGALO.despedida, negrita: true }, { t: "corazon", mm: 6 }, { t: "linea", s: "" });

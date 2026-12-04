@@ -2,7 +2,7 @@
 import { empresa } from "@/lib/empresa.config";
 import { CodigoBarras } from "@/components/CodigoBarras";
 import { lineasTicket } from "@/lib/ticketLineas";
-import { CORAZON_SVG, renglonesCortesia, TEXTO_CORTESIA, TEXTO_REGALO, type DatosCortesia } from "@/lib/ticketRenglones";
+import { CORAZON_SVG, renglonesCortesia, textoCambio, TEXTO_CORTESIA, TEXTO_REGALO, type DatosCortesia } from "@/lib/ticketRenglones";
 import { DIAS_DEVOLUCION, nombreSucursal, pesos, type PagoCalculado } from "@/lib/util";
 
 export type DatosTicket = {
@@ -37,8 +37,7 @@ export function Ticket({ venta }: { venta: DatosTicket }) {
   // Formato fijo (no depende del idioma del navegador): evita diferencias entre servidor y pantalla.
   const fecha = `${dos(f.getDate())}/${dos(f.getMonth() + 1)}/${f.getFullYear()} ${dos(f.getHours())}:${dos(f.getMinutes())}`;
   const dias = venta.regalo ? venta.plazoRegalo ?? DIAS_DEVOLUCION : DIAS_DEVOLUCION;
-  const tope = new Date(f.getTime() + dias * 86_400_000);
-  const limite = `${dos(tope.getDate())}/${dos(tope.getMonth() + 1)}/${tope.getFullYear()}`;
+  const cambio = textoCambio(venta.fecha, dias);
   const cantidad = venta.items.reduce((s, i) => s + i.cant, 0);
   const unico = venta.pagos.length === 1 ? venta.pagos[0] : null;
   const efectivo = venta.pagos.find((p) => p.medioId === "efectivo");
@@ -115,8 +114,8 @@ export function Ticket({ venta }: { venta: DatosTicket }) {
         <div className="centro"><strong>VENTA SIN CAMBIO</strong></div>
       ) : (
         <>
-          <div className="centro"><strong>Cambios por {dias} días</strong></div>
-          <div className="centro">Hasta el {limite} presentando este ticket.</div>
+          <div className="centro"><strong>{cambio.titulo}</strong></div>
+          <div className="centro">{cambio.hasta}</div>
           {sinCambio && <div className="centro">Las prendas marcadas SIN CAMBIO no tienen cambio.</div>}
         </>
       )}

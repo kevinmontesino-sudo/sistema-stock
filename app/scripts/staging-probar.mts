@@ -584,6 +584,19 @@ try {
     igual("Promo por medio: pago mixto con otro medio NO aplica", mixta.promo, undefined);
     await promosAdmin.desactivarPromo(p.id);
   });
+  await paso("Fiestas: lo comprado del 28/11 al 31/12 se cambia todo enero", async () => {
+    const { enPlazoDeCambio } = await import("../lib/util");
+    const { textoCambio } = await import("../lib/ticketRenglones");
+    const f = (s: string) => new Date(`${s}-03:00`);
+    igual("Fiestas: primer dia entra, hasta el ultimo minuto de enero", enPlazoDeCambio(f("2026-11-28T00:05:00"), 15, f("2027-01-31T23:50:00")), true);
+    igual("Fiestas: el 1/2 ya no", enPlazoDeCambio(f("2026-12-24T18:00:00"), 15, f("2027-02-01T00:10:00")), false);
+    igual("Fiestas: ultimo dia de compra (31/12 a la noche)", enPlazoDeCambio(f("2026-12-31T23:30:00"), 15, f("2027-01-31T20:00:00")), true);
+    igual("Fiestas: el 27/11 sigue con 15 dias", enPlazoDeCambio(f("2026-11-27T23:50:00"), 15, f("2026-12-20T12:00:00")), false);
+    igual("Fiestas: el 1/1 vuelve a los 15 dias", enPlazoDeCambio(f("2027-01-01T10:00:00"), 15, f("2027-01-20T12:00:00")), false);
+    igual("Fiestas: ticket", textoCambio(f("2026-12-04T12:00:00").toISOString()), { titulo: "Cambios durante todo ENERO", hasta: "Hasta el 31/01/2027 presentando este ticket." });
+    igual("Fiestas: ticket de regalo igual", textoCambio(f("2026-12-31T22:00:00").toISOString(), 30).hasta, "Hasta el 31/01/2027 presentando este ticket.");
+    igual("Fiestas: ticket fuera de fecha como siempre", textoCambio(f("2027-01-05T12:00:00").toISOString()).titulo, "Cambios por 15 días");
+  });
   await paso("Ticket de regalo: 30 dias de cambio", async () => {
     await repo.ajustarStock(A, LOCAL, 5, "prueba ticket de regalo");
     const v = await repo.registrarVenta(LOCAL, [{ sku: A, cant: 1 }], [{ medioId: "transferencia", monto: null }]);

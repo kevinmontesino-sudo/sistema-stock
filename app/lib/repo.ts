@@ -9,7 +9,7 @@ import { registrarCambio } from "./precios";
 import { anotarAnulacion, anotarVentaACuenta, cobrosCuentasDelDia, prepararVentaACuenta } from "./cuentas";
 import {
   capitalizar, nombreSucursal, normalizar, tipoDesdeNombre, totalReparto,
-  calcularPagos, precioEn, mediosDelCarrito, NO_ANULADA, precioDeMedio, DIAS_DEVOLUCION, DIAS_DEVOLUCION_REGALO, ES_CODIGO_VENTA, type MedioPago, type NotaCredito, type VentaDevolvible, type VentaListada, type PagoEntrada, type Producto, type Reparto, type Tipo, type Traslado,
+  calcularPagos, precioEn, mediosDelCarrito, NO_ANULADA, precioDeMedio, DIAS_DEVOLUCION, DIAS_DEVOLUCION_REGALO, enPlazoDeCambio, ES_CODIGO_VENTA, type MedioPago, type NotaCredito, type VentaDevolvible, type VentaListada, type PagoEntrada, type Producto, type Reparto, type Tipo, type Traslado,
 } from "./util";
 
 // Error esperado: se le muestra el mensaje al usuario.
@@ -1212,7 +1212,7 @@ export async function ventaParaDevolucion(codigo: string, soloSucursal: string |
     return falla(`Esa compra se hizo en ${nombreSucursal(venta.sucursal_id)}: la devolución se hace en ese local.`);
   }
   const dias = (await pool.query("select 1 from ventas_regalo where venta_id = $1", [venta.id])).rowCount ? DIAS_DEVOLUCION_REGALO : DIAS_DEVOLUCION;
-  if (Date.now() - venta.creado_en.getTime() > dias * 86_400_000) {
+  if (!enPlazoDeCambio(venta.creado_en, dias)) {
     return falla(`Esa compra es del ${venta.creado_en.toLocaleDateString("es-AR")}: pasaron más de ${dias} días y ya no se acepta la devolución`);
   }
   const f = factorDeVenta(venta);
@@ -1299,8 +1299,8 @@ export async function emitirNota(sucursal: string, ventaCodigo: string, items: {
     // Dos devoluciones de la misma compra a la vez se hacen una despues de la otra. Se usa un candado por codigo y no
     // "for update" sobre ventas, porque la aplicacion no tiene (ni debe tener) permiso de modificar la tabla de ventas.
     await c.query("select pg_advisory_xact_lock(hashtext($1))", [`devolucion:${codigoVenta}`]);
-    const v = await c.query<{ id: number; total: number; subtotal_lista: number; descuento_promo: number; fuera: boolean; sucursal_id: string; creado_en: Date }>(
-      `select id::int as id, total, subtotal_lista, descuento_promo, sucursal_id, creado_en, creado_en < now() - make_interval(days => case when exists (select 1 from ventas_regalo r where r.venta_id = ventas.id) then ${DIAS_DEVOLUCION_REGALO} else ${DIAS_DEVOLUCION} end) as fuera
+    const v = await c.query<{ id: number; total: number; subtotal_lista: number; descuento_promo: number; regalo: boolean; sucursal_id: string; creado_en: Date }>(
+      `select id::int as id, total, subtotal_lista, descuento_promo, sucursal_id, creado_en, exists (select 1 from ventas_regalo r where r.venta_id = ventas.id) as regalo
        from ventas where codigo = $1`, [codigoVenta],
     );
     if (!v.rows[0]) return falla("No existe esa venta");
@@ -1312,7 +1312,7 @@ export async function emitirNota(sucursal: string, ventaCodigo: string, items: {
     }
     // Un local solo devuelve compras de su propio local: si no, se podria "crear" stock y vales con ventas ajenas.
     if (soloSucursal && v.rows[0].sucursal_id !== soloSucursal) return falla(`Esa compra se hizo en ${nombreSucursal(v.rows[0].sucursal_id)}: la devolución se hace en ese local.`);
-    if (v.rows[0].fuera) return falla(`Pasaron más de ${DIAS_DEVOLUCION} días desde la compra (más de ${DIAS_DEVOLUCION_REGALO} si era un ticket de regalo): ya no se acepta la devolución`);
+    if (!enPlazoDeCambio(v.rows[0].creado_en, v.rows[0].regalo ? DIAS_DEVOLUCION_REGALO : DIAS_DEVOLUCION)) return falla(`Pasaron más de ${DIAS_DEVOLUCION} días desde la compra (más de ${DIAS_DEVOLUCION_REGALO} si era un ticket de regalo): ya no se acepta la devolución`);
     const f = factorDeVenta(v.rows[0]);
     const vi = await c.query<{ id: number; sku: string; nombre: string; precio: number; vendidas: number; devueltas: number; sin_cambio: boolean; stock_de: string | null }>(
       `select vi.id::int as id, vi.sku, vi.nombre, vi.precio_lista as precio, vi.cantidad as vendidas, vi.sin_cambio, vi.stock_de,

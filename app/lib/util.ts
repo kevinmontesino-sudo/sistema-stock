@@ -144,6 +144,19 @@ export const ES_ESCANEO_NOTA = ES_CODIGO_NOTA;
 export const DIAS_DEVOLUCION = 15;
 // Compras con ticket de regalo (se imprimio el ticket de regalo): se pueden cambiar hasta 30 dias despues.
 export const DIAS_DEVOLUCION_REGALO = 30;
+// Fiestas: TODO lo comprado del 28/11 al 31/12/2026 se cambia durante todo enero (hasta el 31/01/2027 inclusive), aunque
+// su ticket diga 15 dias. Las compras de otras fechas siguen con el plazo de siempre. Dias en hora de Argentina.
+export const CAMBIO_FIESTAS = { comprasDesde: "2026-11-28", comprasHasta: "2026-12-31", hasta: "2027-01-31" };
+const diaArgentina = (d: string | Date) => new Date(d).toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" });
+export function esCompraDeFiestas(compra: string | Date) {
+  const dia = diaArgentina(compra);
+  return dia >= CAMBIO_FIESTAS.comprasDesde && dia <= CAMBIO_FIESTAS.comprasHasta;
+}
+// ¿Todavia se acepta el cambio de una compra? `dias` = plazo de siempre (15, o 30 si fue regalo).
+export function enPlazoDeCambio(compra: string | Date, dias: number, ahora: Date = new Date()) {
+  if (ahora.getTime() - new Date(compra).getTime() <= dias * 86_400_000) return true;
+  return esCompraDeFiestas(compra) && diaArgentina(ahora) <= CAMBIO_FIESTAS.hasta;
+}
 
 export type NotaCredito = {
   codigo: string; ventaCodigo: string; sucursal: string; creada: string;
