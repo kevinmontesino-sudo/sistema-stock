@@ -36,6 +36,7 @@ export const MOMENTOS: Momento[] = [
     items: [
       { href: "/venta", texto: "Venta", ayuda: "Escanear y cobrar", permiso: "vender" },
       { href: "/ventas", texto: "Ventas", ayuda: "Buscar una venta por día o mes", permiso: "devolver" },
+      { href: "/giftcard", texto: "Gift card", ayuda: "Vender una gift card, buscarla y ver su saldo", permiso: "vender" },
       { href: "/devolucion", texto: "Cambio o devolución", ayuda: "Nota de crédito con el ticket", permiso: "devolver" },
       { href: "/empleado", texto: "Compra de empleado", ayuda: "Prendas que se lleva un empleado: a su cuenta", permiso: "compra_empleado" },
       { href: "/mayoristas", texto: "Clientes mayoristas", ayuda: "Cuentas de los clientes por teléfono (a cuenta): deuda, cobros y comisión", permiso: "cuentas_mayoristas" },

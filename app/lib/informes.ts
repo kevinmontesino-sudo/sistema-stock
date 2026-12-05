@@ -4,6 +4,7 @@ import { ErrorNegocio, cajaFuerteResumen } from "./repo";
 import { NO_ANULADA, nombreSucursal } from "./util";
 import { cierresEntre, controlDiario } from "./cierre";
 import { informeCuentas } from "./cuentas";
+import { informe as informeGiftCards } from "./giftcards";
 
 // Informes de SOLO LECTURA (solo SELECT). Los usan la pantalla de administracion y la API de informes, asi los numeros coinciden.
 // Todas las fechas son de Argentina (America/Argentina/Buenos_Aires) y el rango "desde-hasta" incluye ambos dias.
@@ -159,21 +160,22 @@ export async function notasCredito(p: ParamsInforme) {
        coalesce(it.u, 0)::int as unidades, coalesce(it.f, 0)::int as falladas, u.nombre as emitida_por
      from notas_credito n left join usuarios u on u.id = n.usuario_id
      left join (select nota_id, sum(cantidad) u, sum(falladas) f from nota_credito_items group by nota_id) it on it.nota_id = n.id
-     where ${rango("n.creado_en")} and ${filtroSuc("n.sucursal_id")} order by n.creado_en desc limit 500`,
+     where n.venta_id is not null and ${rango("n.creado_en")} and ${filtroSuc("n.sucursal_id")} order by n.creado_en desc limit 500`,
     base(p),
   );
   const usado = await pool.query<{ monto: number; ventas: number }>(
     `select coalesce(sum(pg.monto), 0)::float8 as monto, count(distinct pg.venta_id)::int as ventas
      from venta_pagos pg join ventas v on v.id = pg.venta_id
-     where pg.nota_credito_id is not null and ${rango("v.creado_en")} and ${NO_ANULADA} and ${filtroSuc("v.sucursal_id")}`,
+     where pg.nota_credito_id is not null and exists (select 1 from notas_credito x where x.id = pg.nota_credito_id and x.venta_id is not null) and ${rango("v.creado_en")} and ${NO_ANULADA} and ${filtroSuc("v.sucursal_id")}`,
     base(p),
   );
   const pendiente = await pool.query<{ monto: number; notas: number }>(
-    `select coalesce(sum(saldo), 0)::float8 as monto, count(*) filter (where saldo > 0)::int as notas from notas_credito where ${filtroSuc("sucursal_id", 1)}`,
+    `select coalesce(sum(saldo), 0)::float8 as monto, count(*) filter (where saldo > 0)::int as notas from notas_credito where venta_id is not null and ${filtroSuc("sucursal_id", 1)}`,
     [p.sucursal],
   );
   const e = emitidas.rows;
   return {
+    giftCards: await informeGiftCards(p),
     resumen: {
       emitidas: e.length, montoEmitido: e.reduce((s, n) => s + n.monto, 0), unidadesDevueltas: e.reduce((s, n) => s + n.unidades, 0),
       unidadesFalladas: e.reduce((s, n) => s + n.falladas, 0), usadoComoPagoEnElPeriodo: usado.rows[0].monto, ventasPagadasConNotas: usado.rows[0].ventas,
@@ -309,7 +311,7 @@ export const TIPOS: Record<Exclude<TipoInforme, "panel">, { descripcion: string;
   periodo: { descripcion: "Evolucion de las ventas por dia, semana o mes (parametro agrupar), por sucursal.", usaFechas: true },
   prendas_mas_vendidas: { descripcion: "Ranking de prendas mas vendidas (vendidas, devueltas, netas, importe a lista y desglose por sucursal). Parametro limite.", usaFechas: true },
   prendas_menos_vendidas: { descripcion: "Prendas con stock que menos se vendieron en el periodo (rotacion), con stock y ultimo ingreso. Parametro limite.", usaFechas: true },
-  notas_credito: { descripcion: "Notas de credito emitidas, usadas como pago, saldo pendiente, unidades devueltas y falladas.", usaFechas: true },
+  notas_credito: { descripcion: "Notas de credito emitidas, usadas como pago, saldo pendiente, unidades devueltas y falladas. En giftCards: las gift cards vendidas (plata cobrada), su saldo sin usar y la lista.", usaFechas: true },
   stock: { descripcion: "Stock actual por sucursal valorizado a lista, y lo que esta en camino sin recibir.", usaFechas: false },
   horarios: { descripcion: "Ventas por dia de la semana y por hora.", usaFechas: true },
   ingresos: { descripcion: "Mercaderia cargada en el deposito y enviada a cada local en el periodo.", usaFechas: true },

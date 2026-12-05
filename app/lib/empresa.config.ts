@@ -39,6 +39,8 @@ export const empresa = {
   // CURVA PLUS: descuento mayorista que SOLO se aplica en la caja de Deposito, despues de pickear todo. Reemplaza a la promo del dia
   // (no se suman) y sobre el precio que queda se aplican los medios de pago como siempre (efectivo -20%, tarjeta +20%).
   curvaPlus: { nombre: "Curva Plus", pct: 25 },
+  // Montos de las gift cards que se venden en la caja.
+  giftCards: [50_000, 100_000, 150_000] as number[],
   // Comisiones de los vendedores: % de lo vendido en la semana (domingo a sabado, cierra el sabado). El que mas vendio de su sucursal en la semana cobra pctGanador EN LUGAR de pct (no se suman).
   comision: {
     pct: 1, pctGanador: 1.5,

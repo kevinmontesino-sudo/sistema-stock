@@ -12,7 +12,7 @@ import { usePuede, useSesion } from "@/components/SesionContext";
 import { aplicaManual, automaticas, descripcionPromo, descuentoEspecial, esManualNxm, manualesDe, mediosParaPromo, mejorPromoConManuales, precioConManual, promosParaMedios, sugerenciaPromo, textoMedios, textoPromo, TOPE_PCT, valeConMedios, type Promo } from "@/lib/promos";
 import { useAutoTicket, useDebounced, useSucursal, useEscaner } from "@/lib/hooks";
 import {
-  calcularPagos, precioEn, fmtMonto, mediosDelCarrito, ES_CODIGO_NOTA, ES_CODIGO_VENTA, montoNotaAplicable, nombreSucursal, pctTexto, pesos, precioMedio, soloDigitos,
+  calcularPagos, precioEn, fmtMonto, mediosDelCarrito, ES_CODIGO_NOTA, ES_CODIGO_VENTA, aplicarVales, nombreVale, nombreSucursal, pctTexto, pesos, precioMedio, soloDigitos,
   type MedioPago, type NotaCredito, type PagoEntrada, type Producto,
 } from "@/lib/util";
 
@@ -62,8 +62,9 @@ export default function VentaPage() {
   const [sinCargar, setSinCargar] = useState<{ nombre: string; precio: string } | null>(null); // vender una prenda que no esta cargada
   const [avisoOrigen, setAvisoOrigen] = useState(""); // el deposito vendiendo con stock de San Lorenzo: se avisa (no es un error)
   const [ultimoSku, setUltimoSku] = useState<string | null>(null); // la ultima prenda escaneada se resalta en la lista
-  const [nota, setNota] = useState<NotaCredito | null>(null);
-  const [saldoNota, setSaldoNota] = useState<{ codigo: string; saldo: number } | null>(null);
+  const [notas, setNotas] = useState<NotaCredito[]>([]); // notas de credito y gift cards con las que paga (se usan en orden)
+  const [codigoGift, setCodigoGift] = useState<string | null>(null); // campo abierto para escribir el codigo de una gift card
+  const [saldoNota, setSaldoNota] = useState<{ codigo: string; saldo: number }[]>([]);
   const [ultima, setUltima] = useState<DatosTicket | null>(null);
   const [cobrando, setCobrando] = useState(false);
   const [aImprimir, setAImprimir] = useState(false);
@@ -265,11 +266,12 @@ export default function VentaPage() {
     if (ES_CODIGO_NOTA.test(texto)) {
       const n = await obtenerNota(texto);
       if (!n.ok) return setAviso(n.motivo);
-      if (n.nota.estado === "usada") return setAviso(`La nota ${n.nota.codigo} ya fue usada`);
+      if (n.nota.estado === "usada") return setAviso(`La ${nombreVale(n.nota.codigo).toLowerCase()} ${n.nota.codigo} no tiene saldo`);
       setAviso("");
       setUltima(null);
-      setSaldoNota(null);
-      setNota(n.nota);
+      setSaldoNota([]);
+      setCodigoGift(null);
+      setNotas((l) => (l.some((x) => x.codigo === n.nota.codigo) ? l : [...l, n.nota]));
       return;
     }
     const r = await obtenerProducto(texto);
@@ -349,10 +351,7 @@ export default function VentaPage() {
   const itemsPromo = pagas.map((l) => { const m = manualPromo(l); const nxm = !!m && esManualNxm(m); return { tipo: l.producto.tipo, sku: l.producto.sku, precio: precioEf(l), cant: m && !nxm ? 0 : l.cant, manualId: nxm ? m!.id : null }; });
   // Promos que valen solo con ciertos medios de pago (ej. solo credito): cuentan unicamente si TODO el pago va con esos medios.
   // Si la nota de credito cubre todo, el sistema completa con transferencia (ver `pagos` mas abajo): se calcula igual que en el servidor.
-  const idsPago = (n: number) => {
-    const m = nota && n > 0 ? montoNotaAplicable(n, nota.saldo, nota.ajustePct) : 0;
-    return nota && m > 0 && Math.max(0, n - Math.round(m / (1 + nota.ajustePct / 100))) === 0 ? ["transferencia"] : idsElegidos;
-  };
+  const idsPago = (n: number) => (notas.length && n > 0 && aplicarVales(n, notas).resto === 0 ? ["transferencia"] : idsElegidos);
   const conNxmManual = promos.filter((p) => !p.manual || esManualNxm(p));
   const auto1 = mejorPromoConManuales(promosParaMedios(conNxmManual, idsElegidos), itemsPromo);
   const auto = mejorPromoConManuales(promosParaMedios(conNxmManual, idsPago(subtotal - auto1.descuento)), itemsPromo);
@@ -372,18 +371,18 @@ export default function VentaPage() {
 
   // Pagos: un solo medio (paga todo) o dos (el primero entrega un monto y el segundo paga lo que falta).
   const entrega1Num = parseInt(entrega1) || 0;
-  // Nota de credito escaneada: entra como un primer pago (cubre lo que alcance) y el resto se paga con un medio normal.
-  const notaMonto = nota && neto > 0 ? montoNotaAplicable(neto, nota.saldo, nota.ajustePct) : 0;
-  const notaCubre = nota && notaMonto > 0 ? Math.round(notaMonto / (1 + nota.ajustePct / 100)) : 0;
-  const restoLista = Math.max(0, neto - notaCubre);
-  const medioNota: MedioPago | null = nota && notaMonto > 0 ? { id: `nota:${nota.codigo}`, nombre: `Nota de crédito ${nota.codigo}`, ajustePct: nota.ajustePct } : null;
+  // Notas de credito y gift cards: entran primero (cada una cubre lo que alcance) y el resto se paga con un medio normal.
+  const { usos, resto: restoLista } = aplicarVales(neto, notas);
+  const usados = usos.filter((u) => u.monto > 0);
+  const mediosVale: MedioPago[] = usados.map((u) => ({ id: `nota:${u.codigo}`, nombre: `${nombreVale(u.codigo)} ${u.codigo}`, ajustePct: u.ajustePct }));
+  const pagosVale: PagoEntrada[] = usados.map((u) => ({ medioId: `nota:${u.codigo}`, monto: u.monto }));
   const pagosBase: PagoEntrada[] = mixto
     ? entrega1Num > 0 ? [{ medioId: pago1, monto: entrega1Num }, { medioId: pago2, monto: null }] : []
     : medioSel ? [{ medioId: medioSel, monto: null }] : [];
-  const pagos: PagoEntrada[] = !medioNota ? pagosBase
-    : restoLista === 0 ? [{ medioId: medioNota.id, monto: notaMonto }, { medioId: "transferencia", monto: null }]
-    : pagosBase.length ? [{ medioId: medioNota.id, monto: notaMonto }, ...pagosBase] : [];
-  const calc = pagos.length ? calcularPagos(neto, medioNota ? [...mediosVenta, medioNota] : mediosVenta, pagos) : null;
+  const pagos: PagoEntrada[] = !pagosVale.length ? pagosBase
+    : restoLista === 0 ? [...pagosVale, { medioId: "transferencia", monto: null }]
+    : pagosBase.length ? [...pagosVale, ...pagosBase] : [];
+  const calc = pagos.length ? calcularPagos(neto, [...mediosVenta, ...mediosVale], pagos) : null;
   const otroDe = (id: string) => (id === "efectivo" ? "transferencia" : id === "transferencia" ? "efectivo" : "transferencia");
   function elegirPago1(id: string) {
     setPago1(id);
@@ -422,7 +421,7 @@ export default function VentaPage() {
   async function cobrar() {
     if (cobrando || !calc || !calc.ok) return;
     if (vuelto !== null && vuelto < 0) return setAviso(`El cliente entrega menos de lo que falta en efectivo (${pesos(pagoEfectivo!.monto)})`);
-    if (cliente && nota) return setAviso("Una venta a cuenta no se paga con nota de crédito: sacá la nota o elegí «venta normal».");
+    if (cliente && notas.length) return setAviso("Una venta a cuenta no se paga con nota de crédito ni gift card: quitalas o elegí «venta normal».");
     if (cliente && superaLimite && autorizoCuenta.trim().length < 2) return setAviso(`${cliente.nombre} se pasa de su límite de deuda: anotá quién lo autorizó (su vendedor o Tomás).`);
     if (compartida && !clienteCuenta && vendedorId !== null && vendedor2Id === null) return setAviso("Marcaste comisión compartida: elegí el segundo vendedor o destildala.");
     const segundo = compartida && !clienteCuenta ? vendedor2Id : null;
@@ -433,8 +432,10 @@ export default function VentaPage() {
     // Si fallo (por ejemplo, cambiaron las promos), se vuelven a pedir: la pantalla muestra el total nuevo.
     if (!r.ok) { setRecargaPromos((x) => x + 1); return setAviso(r.motivo); }
     claveCobro.current = crypto.randomUUID();
-    if (nota && notaMonto > 0 && nota.saldo - notaMonto > 0) setSaldoNota({ codigo: nota.codigo, saldo: nota.saldo - notaMonto });
-    setNota(null);
+    const saldos = usos.filter((u) => u.saldo - u.monto > 0 && u.monto > 0).map((u) => ({ codigo: u.codigo, saldo: u.saldo - u.monto }));
+    setSaldoNota(saldos);
+    setNotas([]);
+    setCodigoGift(null);
     setUltimaCortesia(null);
     // Ticket de regalo: la compra se marca para que tenga 30 dias de cambio (y el ticket de regalo lo diga). Si no se pudo marcar, sale el ticket normal.
     let plazoRegalo: number | undefined;
@@ -449,7 +450,7 @@ export default function VentaPage() {
     setVendedorId(null);
     setVendedor2Id(null);
     setCompartida(false);
-    setUltima({ ...r.venta, sucursal, plazoRegalo, recibido: pagoEfectivo && recibidoNum >= pagoEfectivo.monto ? recibidoNum : undefined });
+    setUltima({ ...r.venta, sucursal, plazoRegalo, saldos: saldos.length ? saldos : undefined, recibido: pagoEfectivo && recibidoNum >= pagoEfectivo.monto ? recibidoNum : undefined });
     setImprimirComo(comoImprimir);
     setEsRegalo(false);
     if (autoTicket) setAImprimir(true);
@@ -669,28 +670,49 @@ export default function VentaPage() {
         {sugerencia && <p className="alerta" style={{ margin: "8px 0 0" }}>💡 {sugerencia.texto}</p>}
 
         {!soloCortesia && (<>
-        {nota && (
-          <div className="vuelto" style={{ marginTop: 12 }}>
-            <div className="fila" style={{ justifyContent: "space-between" }}>
-              <span>Nota de crédito <strong>{nota.codigo}</strong> · vale {pesos(nota.saldo)}</span>
-              <button className="chico" onClick={() => setNota(null)}>Quitar nota</button>
+        {notas.map((n) => {
+          const u = usos.find((x) => x.codigo === n.codigo)!;
+          return (
+            <div key={n.codigo} className="vuelto" style={{ marginTop: 12 }}>
+              <div className="fila" style={{ justifyContent: "space-between" }}>
+                <span>{nombreVale(n.codigo)} <strong>{n.codigo}</strong> · tiene {pesos(n.saldo)}</span>
+                <button className="chico" onClick={() => setNotas((l) => l.filter((x) => x.codigo !== n.codigo))}>Quitar</button>
+              </div>
+              {lineas.length === 0 ? (
+                <p className="aviso" style={{ margin: "6px 0 0" }}>Escaneá las prendas que se lleva el cliente: se descuenta del total.</p>
+              ) : u.monto === 0 ? (
+                <p className="aviso" style={{ margin: "6px 0 0" }}>No hace falta: la compra ya está cubierta.</p>
+              ) : (
+                <p style={{ margin: "6px 0 0" }}>
+                  Se descuenta <strong>{pesos(u.monto)}</strong> (cubre {pesos(u.cubre)} de lista).
+                  {u.monto < n.saldo && <> Le queda <strong>{pesos(n.saldo - u.monto)}</strong> a favor.</>}
+                </p>
+              )}
             </div>
-            {lineas.length === 0 ? (
-              <p className="aviso" style={{ margin: "6px 0 0" }}>Escaneá las prendas que se lleva el cliente: la nota se descuenta del total.</p>
-            ) : (
-              <p style={{ margin: "6px 0 0" }}>
-                Se descuenta <strong>{pesos(notaMonto)}</strong>
-                {restoLista === 0 ? ": la nota cubre toda la compra." : <> (cubre {pesos(notaCubre)} de lista). Falta pagar {pesos(restoLista)} a precio de lista.</>}
-                {notaMonto < nota.saldo && <> Queda un saldo de {pesos(nota.saldo - notaMonto)} en la nota.</>}
-              </p>
-            )}
-          </div>
+          );
+        })}
+        {usados.length > 0 && lineas.length > 0 && (
+          <p style={{ margin: "8px 0 0", fontSize: 18 }}>{restoLista === 0 ? <strong>Queda todo cubierto.</strong> : <>Falta pagar <strong>{pesos(restoLista)}</strong> a precio de lista.</>}</p>
         )}
+        {!cliente && (codigoGift === null ? (
+          <button type="button" className="chico" style={{ marginTop: 12 }} onClick={() => setCodigoGift("")}>🎁 {notas.length ? "Agregar otra gift card" : "Pagar con gift card"}</button>
+        ) : (
+          <form className="fila" style={{ gap: 6, marginTop: 12, flexWrap: "wrap" }} onSubmit={(e) => {
+            e.preventDefault();
+            const c = codigoGift.trim();
+            if (!ES_CODIGO_NOTA.test(c)) return setAviso("Escaneá la gift card o escribí su código completo (empieza con G).");
+            agregar(c);
+          }}>
+            <input autoFocus value={codigoGift} onChange={(e) => setCodigoGift(e.target.value)} placeholder="Escaneá o escribí el código (G…)" style={{ flex: 1, minWidth: 200 }} />
+            <button type="submit">Aplicar</button>
+            <button type="button" className="chico" onClick={() => setCodigoGift(null)}>Cancelar</button>
+          </form>
+        ))}
 
         {sucursal === DEPOSITO && mayoristas.length > 0 && (
           <div className="tarjeta" style={{ margin: "16px 0 0", display: "grid", gap: 8 }}>
             <strong>Venta por teléfono a cuenta (cliente mayorista)</strong>
-            <select value={clienteCuenta ?? ""} onChange={(e) => { const v = e.target.value ? Number(e.target.value) : null; setClienteCuenta(v); setAutorizoCuenta(""); setMedioSel(null); setMixto(false); setRecibido(""); if (v) setNota(null); }}>
+            <select value={clienteCuenta ?? ""} onChange={(e) => { const v = e.target.value ? Number(e.target.value) : null; setClienteCuenta(v); setAutorizoCuenta(""); setMedioSel(null); setMixto(false); setRecibido(""); if (v) { setNotas([]); setCodigoGift(null); } }}>
               <option value="">No: venta normal</option>
               {[...new Set(mayoristas.map((c) => c.vendedor))].map((vn) => (
                 <optgroup key={vn} label={`Clientes de ${vn}`}>
@@ -974,7 +996,7 @@ export default function VentaPage() {
               </p>
             ) : null;
           })()}
-          {saldoNota && <p className="alerta">A la nota {saldoNota.codigo} le quedan {pesos(saldoNota.saldo)}: el cliente puede usarla de nuevo cuando quiera.</p>}
+          {saldoNota.map((n) => <p key={n.codigo} className="alerta">A la {nombreVale(n.codigo).toLowerCase()} {n.codigo} le quedan {pesos(n.saldo)}: el cliente puede usarla de nuevo cuando quiera.</p>)}
           <p className="aviso">Ticket interno · No válido como factura.</p>
           <div className="fila" style={{ gap: 8, marginTop: 8 }}>
             <button onClick={() => { setImprimirComo("normal"); setAImprimir(true); }}>Imprimir ticket</button>

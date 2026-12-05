@@ -22,7 +22,7 @@ export default function DevolucionPage() {
   const buscar = useCallback(async (codigo: string) => {
     const t = codigo.trim();
     if (!t) return;
-    if (ES_CODIGO_NOTA.test(t)) return setAviso("Eso es una nota de crédito. Para devolver, escaneá el código del ticket de la venta (empieza con V).");
+    if (ES_CODIGO_NOTA.test(t)) return setAviso("Eso es una nota de crédito o gift card. Para devolver, escaneá el código del ticket de la venta (empieza con V).");
     const r = await ventaParaDevolver(t);
     if (!r.ok) return setAviso(r.motivo);
     setAviso("");

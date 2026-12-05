@@ -119,7 +119,8 @@ export default function CierrePage() {
                 </tbody>
               </table>
             )}
-            {r.pagadoConNotas > 0 && <p className="aviso">Pagado con notas de crédito (no es plata en caja): {pesos(r.pagadoConNotas)}.</p>}
+            {r.giftCards.cantidad > 0 && <p className="aviso">Gift cards vendidas hoy: {r.giftCards.cantidad} por {pesos(r.giftCards.monto)} (su plata ya está incluida arriba).</p>}
+            {r.pagadoConNotas > 0 && <p className="aviso">Pagado con notas de crédito o gift cards (no es plata en caja): {pesos(r.pagadoConNotas)}.</p>}
             {r.notasEmitidas > 0 && <p className="aviso">Notas de crédito emitidas hoy: {r.notasEmitidas} por {pesos(r.notasMonto)} (no mueven plata).</p>}
           </div>
 

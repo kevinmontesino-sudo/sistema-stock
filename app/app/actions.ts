@@ -1,5 +1,6 @@
 "use server";
 import * as repo from "@/lib/repo";
+import * as giftcards from "@/lib/giftcards";
 import * as cierre from "@/lib/cierre";
 import * as ficha from "@/lib/ficha";
 import * as cuentas from "@/lib/cuentas";
@@ -399,6 +400,19 @@ export async function emitirNotaCredito(sucursal: string, ventaCodigo: string, i
 
 export async function obtenerNota(codigo: string) {
   return seguro("vender", async () => ({ nota: await repo.notaPorCodigo(txt(codigo)) }));
+}
+
+// ---- Gift cards ----
+export async function venderGiftCard(sucursal: string, a: { monto: number; medioId: string; comprador?: string; clave?: string }) {
+  return seguro("vender", async (u) => ({
+    gift: await giftcards.vender(suc(u, txt(sucursal)), { monto: ent(a.monto), medioId: txt(a.medioId), comprador: txt(a.comprador), clave: txt(a.clave) }),
+  }));
+}
+export async function buscarGiftCards(texto: string) {
+  return seguro("vender", async () => ({ lista: await giftcards.buscar(txt(texto)) }));
+}
+export async function anularGiftCard(codigo: string, motivo: string) {
+  return seguro("vender", async (u) => giftcards.anular(txt(codigo), txt(motivo), { soloSucursal: sucursalFija(u.rol, u.sucursalId) === null ? null : suc(u), admin: u.rol === "admin" }));
 }
 
 // ---- Cambios sensibles (solo administrador): todos quedan en la auditoria con el valor anterior y el nuevo ----

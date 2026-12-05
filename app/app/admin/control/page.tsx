@@ -92,6 +92,7 @@ export default function ControlPage() {
             <thead><tr><th>Local</th><th className="der">Notas emitidas</th><th className="der">Monto</th><th className="der">Pagado con notas</th><th className="der">Ventas con promo</th><th className="der">Descontado por promos</th></tr></thead>
             <tbody>{c.locales.map((l) => <tr key={l.sucursal}><td>{nombreSucursal(l.sucursal)}</td><td className="der">{l.notasEmitidas}</td><td className="der">{pesos(l.notasMonto)}</td><td className="der">{pesos(l.pagadoConNotas)}</td><td className="der">{l.ventasConPromo}</td><td className="der">{pesos(l.ahorroPromos)}</td></tr>)}</tbody>
           </table>
+          {c.locales.some((l) => l.giftCards.cantidad > 0) && <p>Gift cards vendidas (su plata ya está en los medios de arriba): {c.locales.filter((l) => l.giftCards.cantidad > 0).map((l) => `${nombreSucursal(l.sucursal)} ${l.giftCards.cantidad} por ${pesos(l.giftCards.monto)}`).join(" · ")}.</p>}
 
           {c.descuentosEspeciales.length > 0 && (
             <>

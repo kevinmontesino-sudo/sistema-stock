@@ -23,6 +23,8 @@ export type DatosTicket = {
   regalos?: { sku: string; nombre: string; cant: number }[];
   // Solo para mostrar en el ticket (no se guarda): plata en efectivo que entrego el cliente.
   recibido?: number;
+  // Solo para imprimir al cobrar (no se guarda): lo que les quedo a favor a las notas o gift cards usadas.
+  saldos?: { codigo: string; saldo: number }[];
   // Solo para imprimir (no se guarda): ticket de regalo, sin precios.
   regalo?: boolean;
   // Dias de cambio que figuran en el ticket de regalo (30 si la compra quedo marcada como regalo). Por defecto, los de siempre.
@@ -101,6 +103,7 @@ export function Ticket({ venta }: { venta: DatosTicket }) {
       ) : venta.pagos.map((p) => (
         <div key={p.medioId} className="linea"><span>Paga {p.nombre}{textoPct(p.pct, p.medioId)}</span><span>{pesos(p.monto)}</span></div>
       ))}
+      {venta.saldos?.map((x) => <div key={x.codigo} className="linea"><span><strong>Saldo a favor {x.codigo}</strong></span><span><strong>{pesos(x.saldo)}</strong></span></div>)}
       {!venta.cuenta && venta.recibido !== undefined && efectivo && (
         <>
           <div className="linea"><span>Efectivo recibido</span><span>{pesos(venta.recibido)}</span></div>

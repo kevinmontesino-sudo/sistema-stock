@@ -137,8 +137,11 @@ export function calcularPagos(
 // ---- Notas de credito (devoluciones) ----
 // Codigo del ticket: V + 8 caracteres al azar (no secuencial: no deja calcular cuantas ventas hace el negocio).
 export const ES_CODIGO_VENTA = /^v[0-9a-f]{8}$/i;
-// Codigo de nota: N + 10 caracteres al azar (no adivinable: la nota es plata al portador).
-export const ES_CODIGO_NOTA = /^n[0-9a-f]{10}$/i;
+// Codigo de nota: N + 10 caracteres al azar (no adivinable: la nota es plata al portador). Las gift cards son notas que se
+// compran: igual, pero empiezan con G.
+export const ES_CODIGO_NOTA = /^[ng][0-9a-f]{10}$/i;
+export const ES_GIFT_CARD = /^g[0-9a-f]{10}$/i;
+export const nombreVale = (codigo: string) => (ES_GIFT_CARD.test(codigo) ? "Gift card" : "Nota de crédito");
 export const ES_ESCANEO_NOTA = ES_CODIGO_NOTA;
 // La nota de credito no vence; lo que tiene limite es devolver una compra: hasta 15 dias despues.
 export const DIAS_DEVOLUCION = 15;
@@ -164,6 +167,10 @@ export type NotaCredito = {
   estado: "vigente" | "usada";
   items: { nombre: string; cantidad: number; monto: number; falladas: number }[];
 };
+export type GiftCard = {
+  codigo: string; sucursal: string; creada: string; monto: number; saldo: number; ajustePct: number;
+  medioId: string; medio: string; comprador: string | null; anulada: string | null; // motivo si se anulo
+};
 export type VentaListada = {
   codigo: string; fecha: string; total: number; unidades: number; medios: string; devuelta: boolean; anulada: boolean;
   pagos: { medio: string; monto: number }[];   // cuanto se pago con cada medio (para separar transferencias, etc.)
@@ -181,6 +188,19 @@ export function montoNotaAplicable(subtotal: number, saldo: number, ajustePct: n
   if (saldo < total - 1) return Math.max(0, saldo);
   const justo = [total, total - 1, total + 1].find((m) => m <= saldo && Math.round(m / k) === subtotal);
   return justo ?? Math.min(saldo, total);
+}
+
+// Varias notas o gift cards en una compra: se usan en orden, cada una lo que alcance sobre lo que todavia falta (a precio de lista).
+export function aplicarVales(neto: number, vales: { codigo: string; saldo: number; ajustePct: number }[]) {
+  let resto = Math.max(0, neto);
+  const usos: { codigo: string; ajustePct: number; saldo: number; monto: number; cubre: number }[] = [];
+  for (const v of vales) {
+    const monto = resto > 0 ? montoNotaAplicable(resto, v.saldo, v.ajustePct) : 0;
+    const cubre = monto > 0 ? Math.round(monto / (1 + v.ajustePct / 100)) : 0;
+    resto = Math.max(0, resto - cubre);
+    usos.push({ codigo: v.codigo, ajustePct: v.ajustePct, saldo: v.saldo, monto, cubre });
+  }
+  return { usos, resto };
 }
 
 // Reparto automatico: de `stock` unidades, cuantas van a cada destino segun sus porcentajes.

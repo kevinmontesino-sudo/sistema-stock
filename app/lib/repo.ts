@@ -7,9 +7,10 @@ import { aplicaManual, descuentoEspecial, esManualNxm, mediosParaPromo, mejorPro
 import { auditar } from "./seguridad/auditoria";
 import { registrarCambio } from "./precios";
 import { anotarAnulacion, anotarVentaACuenta, cobrosCuentasDelDia, prepararVentaACuenta } from "./cuentas";
+import { cobrosGiftCards } from "./giftcards";
 import {
   capitalizar, nombreSucursal, normalizar, tipoDesdeNombre, totalReparto,
-  calcularPagos, precioEn, mediosDelCarrito, NO_ANULADA, precioDeMedio, DIAS_DEVOLUCION, DIAS_DEVOLUCION_REGALO, enPlazoDeCambio, ES_CODIGO_VENTA, type MedioPago, type NotaCredito, type VentaDevolvible, type VentaListada, type PagoEntrada, type Producto, type Reparto, type Tipo, type Traslado,
+  calcularPagos, precioEn, mediosDelCarrito, NO_ANULADA, precioDeMedio, DIAS_DEVOLUCION, DIAS_DEVOLUCION_REGALO, enPlazoDeCambio, nombreVale, ES_CODIGO_VENTA, type MedioPago, type NotaCredito, type VentaDevolvible, type VentaListada, type PagoEntrada, type Producto, type Reparto, type Tipo, type Traslado,
 } from "./util";
 
 // Error esperado: se le muestra el mensaje al usuario.
@@ -791,17 +792,17 @@ export async function registrarVenta(sucursal: string, itemsPedidos: { sku: stri
     for (const p of pagos) {
       if (!p.medioId.toLowerCase().startsWith("nota:")) { pagosOk.push(p); continue; }
       const cod = p.medioId.slice(5).trim().toUpperCase();
-      if (notas.has(cod)) return falla(`La nota ${cod} está repetida`);
+      if (notas.has(cod)) return falla(`La ${nombreVale(cod).toLowerCase()} ${cod} está repetida`);
       const n = await c.query<{ id: number; saldo: number; ajustePct: number }>(
         `select id::int as id, saldo, ajuste_pct::float8 as "ajustePct" from notas_credito where codigo = $1 for update`,
         [cod],
       );
       const nota = n.rows[0];
-      if (!nota) return falla(`No existe la nota de crédito ${cod}`);
-      if (nota.saldo <= 0) return falla(`La nota ${cod} ya fue usada`);
-      if (p.monto === null || p.monto > nota.saldo) return falla(`La nota ${cod} tiene ${nota.saldo} de saldo`);
+      if (!nota) return falla(`No existe la ${nombreVale(cod).toLowerCase()} ${cod}`);
+      if (nota.saldo <= 0) return falla(`La ${nombreVale(cod).toLowerCase()} ${cod} ya fue usada: no tiene saldo`);
+      if (p.monto === null || p.monto > nota.saldo) return falla(`La ${nombreVale(cod).toLowerCase()} ${cod} tiene ${nota.saldo} de saldo`);
       notas.set(cod, { id: nota.id, saldo: nota.saldo });
-      medios.push({ id: `nota:${cod}`, nombre: `Nota de crédito ${cod}`, ajustePct: nota.ajustePct });
+      medios.push({ id: `nota:${cod}`, nombre: `${nombreVale(cod)} ${cod}`, ajustePct: nota.ajustePct });
       pagosOk.push({ medioId: `nota:${cod}`, monto: p.monto });
     }
     const calc = calcularPagos(neto, medios, pagosOk);
@@ -910,7 +911,7 @@ async function ticketDeVenta(c: PoolClient, id: number) {
     `select sku, nombre, precio_lista as precio, cantidad as cant, case when sin_cambio then true end as "sinCambio" from venta_items where venta_id = $1 order by id`, [id]);
   const pg = await c.query<{ medioId: string; nombre: string; pct: number; monto: number; valorLista: number; codigo: string | null }>(
     `select case when p.nota_credito_id is null then p.medio_pago_id else 'nota:' || n.codigo end as "medioId",
-       case when p.nota_credito_id is null then m.nombre else 'Nota de crédito ' || n.codigo end as nombre,
+       case when p.nota_credito_id is null then m.nombre when n.codigo like 'G%' then 'Gift card ' || n.codigo else 'Nota de crédito ' || n.codigo end as nombre,
        p.ajuste_pct_usado::float8 as pct, p.monto, p.valor_lista as "valorLista", n.codigo
      from venta_pagos p join medios_pago m on m.id = p.medio_pago_id left join notas_credito n on n.id = p.nota_credito_id
      where p.venta_id = $1 order by p.id`, [id]);
@@ -933,11 +934,11 @@ export async function ventasListado(sucursal: string, desde: string, hasta: stri
   const r = await pool.query<{ codigo: string; fecha: Date; total: number; unidades: number; medios: string | null; devuelta: boolean; anulada: boolean; pagos: { medio: string; monto: number }[]; items: { nombre: string; cantidad: number }[] }>(
     `select v.codigo, v.creado_en as fecha, v.total, v.id,
        (select coalesce(sum(vi.cantidad), 0)::int from venta_items vi where vi.venta_id = v.id) as unidades,
-       (select string_agg(distinct case when p.nota_credito_id is null then m.nombre else 'Nota de crédito' end, ' + ')
+       (select string_agg(distinct case when p.nota_credito_id is null then m.nombre when exists (select 1 from gift_cards g where g.nota_id = p.nota_credito_id) then 'Gift card' else 'Nota de crédito' end, ' + ')
           from venta_pagos p join medios_pago m on m.id = p.medio_pago_id where p.venta_id = v.id) as medios,
        exists (select 1 from notas_credito n where n.venta_id = v.id) as devuelta,
        exists (select 1 from ventas_anuladas va where va.venta_id = v.id) as anulada,
-       (select coalesce(json_agg(json_build_object('medio', case when p.nota_credito_id is null then m.nombre else 'Nota de crédito' end, 'monto', p.monto) order by p.id), '[]'::json)
+       (select coalesce(json_agg(json_build_object('medio', case when p.nota_credito_id is null then m.nombre when exists (select 1 from gift_cards g where g.nota_id = p.nota_credito_id) then 'Gift card' else 'Nota de crédito' end, 'monto', p.monto) order by p.id), '[]'::json)
           from venta_pagos p join medios_pago m on m.id = p.medio_pago_id where p.venta_id = v.id) as pagos,
        (select coalesce(json_agg(json_build_object('nombre', vi.nombre, 'cantidad', vi.cantidad) order by vi.id), '[]'::json)
           from venta_items vi where vi.venta_id = v.id) as items
@@ -998,6 +999,11 @@ export async function ventasDeHoy(sucursal: string) {
   );
   // Plata que pagaron hoy los clientes mayoristas (efectivo y transferencia): entra a la caja del Deposito.
   for (const x of await cobrosCuentasDelDia(sucursal, new Date().toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" }))) {
+    const f = r.rows.find((y) => y.id === x.id);
+    if (f) f.total += x.monto; else r.rows.push({ id: x.id, nombre: x.nombre, ventas: 0, total: x.monto });
+  }
+  // Gift cards vendidas hoy: tambien es plata que entro a la caja.
+  for (const x of await cobrosGiftCards(sucursal, new Date().toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" }))) {
     const f = r.rows.find((y) => y.id === x.id);
     if (f) f.total += x.monto; else r.rows.push({ id: x.id, nombre: x.nombre, ventas: 0, total: x.monto });
   }
@@ -1146,7 +1152,7 @@ export async function trasladosParaRemito(desde: string, hasta: string, dia?: st
 
 // ---- Notas de credito: devoluciones ----
 const SELECT_NOTA = `
-  select n.id::int as id, n.codigo, (select vv.codigo from ventas vv where vv.id = n.venta_id) as "ventaCodigo", n.sucursal_id as sucursal, n.creado_en as creada,
+  select n.id::int as id, n.codigo, coalesce((select vv.codigo from ventas vv where vv.id = n.venta_id), '') as "ventaCodigo", n.sucursal_id as sucursal, n.creado_en as creada,
     n.monto_inicial as "montoInicial", n.saldo, n.ajuste_pct::float8 as "ajustePct",
     coalesce((select jsonb_agg(jsonb_build_object('nombre', vi.nombre, 'cantidad', ni.cantidad, 'monto', ni.monto, 'falladas', ni.falladas) order by ni.id)
               from nota_credito_items ni join venta_items vi on vi.id = ni.venta_item_id where ni.nota_id = n.id), '[]'::jsonb) as items
@@ -1256,7 +1262,7 @@ export async function anularVenta(ventaCodigo: string, motivoPedido: string, o: 
     if ((await c.query("select 1 from ventas_anuladas where venta_id = $1", [venta.id])).rowCount) return falla(`La venta ${cod} ya estaba anulada.`);
     if ((await c.query("select 1 from notas_credito where venta_id = $1", [venta.id])).rowCount) return falla("Esa venta ya tiene una devolución (nota de crédito): no se puede anular.");
     if ((await c.query("select 1 from venta_pagos where venta_id = $1 and nota_credito_id is not null", [venta.id])).rowCount) {
-      return falla("Esa venta se pagó con una nota de crédito: no se puede anular desde acá. Consultá a la oficina.");
+      return falla("Esa venta se pagó con una nota de crédito o gift card: no se puede anular desde acá. Consultá a la oficina.");
     }
     if ((await c.query("select 1 from cierres_caja where sucursal_id = $1 and dia = $2::date", [venta.sucursal_id, venta.dia])).rowCount) {
       return falla(`La caja de ${nombreSucursal(venta.sucursal_id)} del ${venta.dia.split("-").reverse().join("/")} ya está cerrada: esa venta no se puede anular.`);

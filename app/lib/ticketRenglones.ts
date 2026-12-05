@@ -93,6 +93,7 @@ export function renglonesVenta(venta: DatosTicket): Renglon[] {
       r.push({ t: "izqDer", izq: "Debe en total", der: pesos(venta.cuenta.medio === "efectivo" ? venta.cuenta.saldoEfectivo : venta.cuenta.saldoTransferencia) });
       r.push({ t: "centro", s: "No se cobro nada: queda en su cuenta." });
     } else for (const p of venta.pagos) r.push({ t: "izqDer", izq: `Paga ${p.nombre}${textoPct(p.pct, p.medioId)}`, der: pesos(p.monto) });
+    for (const x of venta.saldos ?? []) r.push({ t: "izqDer", izq: `Saldo a favor ${x.codigo}`, der: pesos(x.saldo) });
     if (!venta.cuenta && venta.recibido !== undefined && efectivo) {
       r.push({ t: "izqDer", izq: "Efectivo recibido", der: pesos(venta.recibido) });
       r.push({ t: "izqDer", izq: "VUELTO", der: pesos(venta.recibido - efectivo.monto), destacado: true });

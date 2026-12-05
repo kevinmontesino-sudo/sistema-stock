@@ -1,6 +1,7 @@
 import { empresa } from "./empresa.config";
 import { pool } from "./db";
 import { cobrosCuentasDelDia } from "./cuentas";
+import { cobrosGiftCards } from "./giftcards";
 import { ErrorNegocio } from "./repo";
 import { NO_ANULADA, nombreSucursal } from "./util";
 
@@ -24,6 +25,7 @@ export type ResumenDia = {
   retirosCajaFuerte: RetiroEfectivo[]; // retiros de la caja fuerte de ese local ese dia (informativo)
   sucursal: string; dia: string; ventas: number; unidades: number; totalCobrado: number; medios: MedioDia[];
   pagadoConNotas: number; notasEmitidas: number; notasMonto: number;
+  giftCards: { cantidad: number; monto: number }; // vendidas ese dia: su plata ya esta dentro de `medios`
   cierre: CierreCaja | null; ventasDespuesDelCierre: number;
   vendidoACuenta: { monto: number; ventas: number }; // ventas a cuenta de clientes mayoristas del dia (no es plata cobrada)
   fondoSugerido: number | null; // lo que dejo el ultimo cierre anterior de este local (con eso se abre la caja)
@@ -71,15 +73,22 @@ export async function resumenDia(sucursal: string, dia: string): Promise<Resumen
     const f = m.rows.find((y) => y.id === x.id);
     if (f) f.monto += x.monto; else m.rows.push({ id: x.id, nombre: x.nombre, ventas: 0, monto: x.monto });
   }
+  const gift = await cobrosGiftCards(sucursal, dia);
+  for (const x of gift) {
+    const f = m.rows.find((y) => y.id === x.id);
+    if (f) f.monto += x.monto; else m.rows.push({ id: x.id, nombre: x.nombre, ventas: 0, monto: x.monto });
+  }
   const n = await pool.query<{ monto: number }>(
     `select coalesce(sum(pg.monto), 0)::float8 as monto from venta_pagos pg join ventas v on v.id = pg.venta_id
      where v.sucursal_id = $1 and ${rango("v.creado_en")} and ${NO_ANULADA} and pg.nota_credito_id is not null`, [sucursal, dia]);
   const e = await pool.query<{ n: number; monto: number }>(
-    `select count(*)::int as n, coalesce(sum(monto_inicial), 0)::int as monto from notas_credito where sucursal_id = $1 and ${rango("creado_en")}`, [sucursal, dia]);
+    `select count(*)::int as n, coalesce(sum(monto_inicial), 0)::int as monto from notas_credito where venta_id is not null and sucursal_id = $1 and ${rango("creado_en")}`, [sucursal, dia]);
   const c = await pool.query<FilaCierre>(`select ${COLS} from cierres_caja where sucursal_id = $1 and dia = $2::date`, [sucursal, dia]);
   const cierre = c.rows[0] ? aCierre(c.rows[0]) : null;
   const despues = cierre
     ? (await pool.query<{ n: number }>(`select count(*)::int as n from ventas v where v.sucursal_id = $1 and ${rango("v.creado_en")} and ${NO_ANULADA} and v.creado_en > $3`, [sucursal, dia, cierre.creado])).rows[0].n
+      // Una gift card vendida despues de cerrar tampoco entro en ese cierre.
+      + (await pool.query<{ n: number }>(`select count(*)::int as n from gift_cards g where g.sucursal_id = $1 and ${rango("g.creado_en")} and g.creado_en > $3 and not exists (select 1 from gift_cards_anuladas a where a.nota_id = g.nota_id)`, [sucursal, dia, cierre.creado])).rows[0].n
     : 0;
   const rt = await pool.query<{ id: number; creado: Date; monto: number; origen: "caja" | "caja_fuerte"; destino: string | null; retirado_por: string; motivo: string | null; registrado_por: string }>(
     `select id::int, creado_en as creado, monto, origen, destino, retirado_por, motivo, registrado_por from retiros_efectivo x
@@ -93,7 +102,7 @@ export async function resumenDia(sucursal: string, dia: string): Promise<Resumen
     retirosParciales: { total: parciales.reduce((t, x) => t + x.monto, 0), lista: parciales }, retirosCajaFuerte: retiros.filter((x) => x.origen === "caja_fuerte"),
     sucursal, dia, ventas: v.rows[0].ventas, unidades: v.rows[0].unidades, medios: m.rows, totalCobrado: m.rows.reduce((s, x) => s + x.monto, 0),
     vendidoACuenta: { monto: aCuenta.monto, ventas: aCuenta.ventas },
-    pagadoConNotas: n.rows[0].monto, notasEmitidas: e.rows[0].n, notasMonto: e.rows[0].monto, cierre, ventasDespuesDelCierre: despues,
+    pagadoConNotas: n.rows[0].monto, giftCards: { cantidad: gift.reduce((s, x) => s + x.cantidad, 0), monto: gift.reduce((s, x) => s + x.monto, 0) }, notasEmitidas: e.rows[0].n, notasMonto: e.rows[0].monto, cierre, ventasDespuesDelCierre: despues,
   };
 }
 

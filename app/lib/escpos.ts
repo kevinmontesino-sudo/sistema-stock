@@ -1,6 +1,6 @@
 import { empresa } from "./empresa.config";
 import { CORAZON_SVG, envolver, renglonesCortesia, renglonesVenta, type DatosCortesia, type Renglon } from "./ticketRenglones";
-import { nombreSucursal, pesos, type NotaCredito } from "./util";
+import { nombreSucursal, pesos, type GiftCard, type NotaCredito } from "./util";
 import type { DatosTicket } from "@/components/Ticket";
 import type { CierreCaja, MedioDia } from "./cierre";
 
@@ -149,6 +149,21 @@ export async function ticketNotaEscpos(nota: NotaCredito) {
   if (nota.saldo !== nota.montoInicial) r.izqDer("Saldo disponible", pesos(nota.saldo));
   r.linea().centro("Sin vencimiento", true).barras(nota.codigo)
     .centro("Presentala en la caja: se descuenta del total de tu compra.").regla()
+    .centro("Documento interno").centro("No válido como factura")
+    .cortar();
+  return r.bytes();
+}
+
+export async function ticketGiftCardEscpos(g: GiftCard) {
+  const r = await nuevo();
+  r.centro(nombreSucursal(g.sucursal)).centro("GIFT CARD", true)
+    .centro(`Emitida: ${new Date(g.creada).toLocaleDateString("es-AR")}`);
+  if (g.comprador) r.centro(`A nombre de: ${g.comprador}`);
+  r.regla().izqDer("VALOR", pesos(g.monto), true).centro(`Comprada en ${g.medio}`);
+  if (g.saldo !== g.monto) r.izqDer("Saldo disponible", pesos(g.saldo), true);
+  r.linea().centro("Sin vencimiento", true).barras(g.codigo)
+    .centro("Presentala en la caja: se descuenta del total de tu compra. Si te sobra, queda a tu favor.")
+    .centro("Guardá este código: vale como plata.").regla()
     .centro("Documento interno").centro("No válido como factura")
     .cortar();
   return r.bytes();

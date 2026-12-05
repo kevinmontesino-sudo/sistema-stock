@@ -193,6 +193,18 @@ export default function Informes() {
             <Cifra titulo="Saldo sin usar" valor={pesos(panel.notasCredito.resumen.saldoPendienteDeUsar)} nota={`${panel.notasCredito.resumen.notasConSaldo} ${panel.notasCredito.resumen.notasConSaldo === 1 ? "nota" : "notas"} con saldo`} />
           </div>
 
+          <Bloque titulo="Gift cards" csv={() => descargarCsv("gift-cards", [["Código", "Fecha", "Local", "Compró", "Medio", "Monto", "Saldo", "Anulada"], ...panel.notasCredito.giftCards.lista.map((g) => [g.codigo, g.creada, nombreSucursal(g.sucursal), g.comprador ?? "", g.medio, g.monto, g.saldo, g.anulada ?? ""])])}>
+            <p className="aviso">Vendidas en el período: <strong>{panel.notasCredito.giftCards.vendidas}</strong> por <strong>{pesos(panel.notasCredito.giftCards.montoVendido)}</strong> (esa plata está en los cierres de caja, aparte de las ventas de prendas). Saldo sin usar de todas: <strong>{pesos(panel.notasCredito.giftCards.saldoPendienteDeUsar)}</strong> en {panel.notasCredito.giftCards.conSaldo}.</p>
+            {panel.notasCredito.giftCards.lista.length > 0 && (
+              <div style={{ overflowX: "auto" }}><table>
+                <thead><tr><th>Código</th><th>Fecha</th><th>Local</th><th>Compró</th><th>Medio</th><th className="der">Monto</th><th className="der">Saldo</th></tr></thead>
+                <tbody>{panel.notasCredito.giftCards.lista.map((g) => (
+                  <tr key={g.codigo}><td className="mono">{g.codigo}</td><td>{new Date(g.creada).toLocaleDateString("es-AR")}</td><td>{nombreSucursal(g.sucursal)}</td><td>{g.comprador ?? "—"}</td><td>{g.medio}</td><td className="der">{pesos(g.monto)}</td><td className="der">{g.anulada ? "ANULADA" : pesos(g.saldo)}</td></tr>
+                ))}</tbody>
+              </table></div>
+            )}
+          </Bloque>
+
           <Bloque titulo="Notas de crédito" csv={() => descargarCsv("notas-de-credito", [["Código", "Fecha", "Local", "Venta", "Monto", "Saldo", "Prendas", "Falladas", "Emitida por"], ...panel.notasCredito.notas.map((n) => [n.codigo, n.fecha, nombreSucursal(n.sucursal), n.ventaOriginal, n.monto, n.saldo, n.unidades, n.falladas, n.emitidaPor ?? ""])])}>
             {panel.notasCredito.notas.length === 0 ? <p className="aviso">No se emitieron notas en este período.</p> : (
               <div style={{ overflowX: "auto" }}><table>
