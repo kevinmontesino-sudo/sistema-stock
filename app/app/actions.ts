@@ -180,6 +180,21 @@ export async function recibirTodoElTraslado(id: number, sucursal: string) {
   return seguro("recibir", async (u) => ({ recepcion: await repo.recibirTraslado(ent(id), suc(u, txt(sucursal))) }));
 }
 
+// Recibir con la cantidad que realmente llego. Si no coincide con lo enviado, queda auditado.
+export async function recibirCantidadTraslado(id: number, sucursal: string, cantidad: number) {
+  return seguro("recibir", async (u) => {
+    const s = suc(u, txt(sucursal));
+    const recepcion = await repo.recibirCantidad(ent(id), s, ent(cantidad));
+    if (recepcion.faltan > 0 || recepcion.deMas > 0) {
+      await auditar("recepcion_con_diferencia", { traslado: ent(id), sucursal: s, sku: recepcion.producto.sku, recibidas: recepcion.recibidas, faltan: recepcion.faltan, deMas: recepcion.deMas });
+    }
+    return { recepcion };
+  });
+}
+export async function diferenciaVista(id: number) {
+  return seguro("cancelar_envio", async () => { await repo.verDeMas(ent(id)); return {}; });
+}
+
 export async function devolverEnvio(id: number) {
   return seguro("cancelar_envio", async () => {
     const devolucion = await repo.devolverTraslado(ent(id));

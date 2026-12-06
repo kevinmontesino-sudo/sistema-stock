@@ -78,7 +78,7 @@ export default function Deposito() {
                     <td>{fechaCorta(t.fecha)}</td>
                     <td>{t.nombre} <span className="interno">· {t.sku}</span></td>
                     <td>{nombreSucursal(t.desde)} → {nombreSucursal(t.hasta)}</td>
-                    <td className="der"><strong>{t.recibidas}</strong> de {t.cantidad}</td>
+                    <td className="der"><strong>{t.recibidas}</strong> de {t.cantidad}{t.faltantePor && <><br /><small className="sin-stock">⚠ {nombreSucursal(t.hasta)} avisó que faltan {t.cantidad - t.recibidas}</small></>}</td>
                     <td className="der">{puedeCancelar && <button className="chico" onClick={() => devolver(t)}>Cancelar envío</button>}</td>
                   </tr>
                 ))}

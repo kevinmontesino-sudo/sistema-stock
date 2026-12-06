@@ -411,7 +411,8 @@ export async function mover(sku: string, desde: string, reparto: Reparto) {
 
 // ---- Traslados: aviso y recepcion ----
 const SELECT_TRASLADO = `
-  select t.id::int as id, t.sku, p.nombre, t.cantidad, t.cantidad_recibida as recibidas, t.desde, t.hasta, t.creado_en as fecha
+  select t.id::int as id, t.sku, p.nombre, t.cantidad, t.cantidad_recibida as recibidas, t.desde, t.hasta, t.creado_en as fecha,
+    t.faltante_por as "faltantePor", t.de_mas as "deMas"
   from traslados t join productos p on p.sku = t.sku`;
 type FilaTraslado = Omit<Traslado, "fecha"> & { fecha: Date };
 const aTraslado = (f: FilaTraslado): Traslado => ({ ...f, fecha: new Date(f.fecha).toISOString() });
@@ -437,7 +438,14 @@ export async function contarPendientes(sucursal: string) {
 // Avisos para la cabecera: lo que le mandaron a esta sucursal (por origen) y lo que ella mando y el destino
 // todavia no confirmo (por destino). "desde" es la hora del envio pendiente mas viejo.
 export type AvisoEnvio = { sucursal: string; unidades: number; desde: string };
-export async function avisosDe(sucursal: string): Promise<{ entrantes: AvisoEnvio[]; salientes: AvisoEnvio[] }> {
+// Diferencias que aviso un destino al recibir lo que mando esta sucursal: faltan prendas (sigue pendiente) o llegaron de mas (hasta que se marque visto).
+export type AvisoDiferencia = { id: number; destino: string; nombre: string; cantidad: number; recibidas: number; deMas: number; por: string | null };
+export async function avisosDe(sucursal: string): Promise<{ entrantes: AvisoEnvio[]; salientes: AvisoEnvio[]; diferencias: AvisoDiferencia[] }> {
+  const d = await pool.query<AvisoDiferencia>(
+    `select t.id::int as id, t.hasta as destino, p.nombre, t.cantidad, t.cantidad_recibida as recibidas, t.de_mas as "deMas", t.faltante_por as por
+     from traslados t join productos p on p.sku = t.sku
+     where t.desde = $1 and ((t.estado = 'en_camino' and t.faltante_en is not null) or (t.de_mas > 0 and t.de_mas_visto_en is null))
+     order by t.creado_en, t.id`, [sucursal]);
   const r = await pool.query<{ tipo: "entra" | "sale"; sucursal: string; unidades: number; desde: Date }>(
     `select case when hasta = $1 then 'entra' else 'sale' end as tipo,
             case when hasta = $1 then desde else hasta end as sucursal,
@@ -448,7 +456,7 @@ export async function avisosDe(sucursal: string): Promise<{ entrantes: AvisoEnvi
   );
   const de = (t: "entra" | "sale") =>
     r.rows.filter((f) => f.tipo === t && f.unidades > 0).map((f) => ({ sucursal: f.sucursal, unidades: f.unidades, desde: new Date(f.desde).toISOString() }));
-  return { entrantes: de("entra"), salientes: de("sale") };
+  return { entrantes: de("entra"), salientes: de("sale"), diferencias: d.rows };
 }
 
 // Recibe unidades en una sucursal contra los traslados pendientes (los mas viejos primero).
@@ -509,6 +517,39 @@ export async function recibirTraslado(id: number, sucursal: string) {
     const p = (await productoPorSku(t.sku, c))!;
     return { producto: p, recibidas: res.recibidas };
   });
+}
+
+// Recibir con la cantidad que realmente llego (la que se cuenta al abrir la bolsa): se suma a lo ya recibido.
+// Menos que lo que falta: se recibe eso y el resto sigue pendiente, marcado como "faltante" para que el deposito lo vea.
+// Mas: se recibe todo y lo que sobra entra al stock del local como ajuste (llegaron de mas), anotado para el deposito.
+export async function recibirCantidad(id: number, sucursal: string, cantidad: number) {
+  if (!Number.isInteger(cantidad) || cantidad <= 0 || cantidad > 100_000) falla("Escribí cuántas prendas llegaron (un número mayor a 0).");
+  return tx(async (c) => {
+    const r = await c.query<{ sku: string; hasta: string; desde: string; cantidad: number; cantidad_recibida: number; estado: string }>(
+      "select sku, hasta, desde, cantidad, cantidad_recibida, estado from traslados where id = $1 for update", [id]);
+    const t = r.rows[0];
+    if (!t) return falla("No existe el traslado");
+    if (t.estado !== "en_camino") falla("Ese traslado ya estaba cerrado");
+    if (t.hasta !== sucursal) falla(`Ese traslado va a ${nombreSucursal(t.hasta)}, no a este local`);
+    const quedan = t.cantidad - t.cantidad_recibida;
+    const normales = Math.min(cantidad, quedan);
+    await recibirUnidades(c, t.hasta, t.sku, normales, id);
+    const deMas = cantidad - normales;
+    if (deMas > 0) {
+      await sumarStock(c, t.sku, t.hasta, deMas);
+      await mov(c, t.sku, deMas, null, t.hasta, "ajuste", { motivo: `Llegaron ${deMas} de más en el envío #${id} desde ${nombreSucursal(t.desde)}` });
+      await c.query("update traslados set de_mas = de_mas + $2, de_mas_visto_en = null where id = $1", [id, deMas]);
+    }
+    const faltan = quedan - normales;
+    if (faltan > 0) await c.query("update traslados set faltante_por = $2, faltante_en = now() where id = $1", [id, usuarioEnCurso()?.nombre ?? "el local"]);
+    const p = (await productoPorSku(t.sku, c))!;
+    return { producto: p, recibidas: normales, deMas, faltan, desde: t.desde };
+  });
+}
+
+// El deposito vio que llegaron de mas: deja de aparecer en el frente.
+export async function verDeMas(id: number) {
+  await pool.query("update traslados set de_mas_visto_en = now() where id = $1 and de_mas > 0 and de_mas_visto_en is null", [id]);
 }
 
 // El destino rechaza o no recibe lo que falta: vuelve al origen.

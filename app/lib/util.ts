@@ -25,6 +25,8 @@ export const precioEn = <T extends Producto>(p: T, sucursal: string): T => {
 export type PreciosMedio = Record<string, number>;
 export type Traslado = {
   id: number; sku: string; nombre: string; cantidad: number; recibidas: number; desde: string; hasta: string; fecha: string;
+  faltantePor: string | null; // el destino aviso que no encontro todo lo que llego (quien lo aviso)
+  deMas: number;              // unidades que llegaron de mas de lo enviado
 };
 export type MedioPago = { id: string; nombre: string; ajustePct: number };
 export type Reparto = Record<string, number>;

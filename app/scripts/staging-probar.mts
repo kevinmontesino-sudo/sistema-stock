@@ -584,6 +584,35 @@ try {
     igual("Promo por medio: pago mixto con otro medio NO aplica", mixta.promo, undefined);
     await promosAdmin.desactivarPromo(p.id);
   });
+  await paso("Recibir con la cantidad que llego: menos, mas y justo", async () => {
+    const DEP = "deposito";
+    await repo.ajustarStock(A, DEP, 60, "prueba recibir con diferencia");
+    await repo.mover(A, DEP, { [LOCAL]: 50 });
+    const pend = async () => (await repo.listarPendientes(LOCAL)).find((t) => t.sku === A && t.cantidad === 50)!;
+    const t0 = await pend();
+    const antes = await stockDe(A, LOCAL);
+    await debeFallar("Recibir: cantidad invalida", () => repo.recibirCantidad(t0.id, LOCAL, 0), /mayor a 0/);
+    await debeFallar("Recibir: otro local no recibe", () => repo.recibirCantidad(t0.id, "zelarrayan", 5), /no a este local/);
+    const r1 = await repo.recibirCantidad(t0.id, LOCAL, 30);
+    igual("Recibir menos: entran 30 y faltan 20", [r1.recibidas, r1.faltan, r1.deMas, (await stockDe(A, LOCAL)) - antes], [30, 20, 0, 30]);
+    const t1 = await pend();
+    igual("Recibir menos: sigue pendiente y marcado como faltante", [t1.recibidas, t1.faltantePor !== null], [30, true]);
+    const av = await repo.avisosDe(DEP);
+    igual("Recibir menos: el deposito lo ve en el frente", av.diferencias.some((d) => d.id === t0.id && d.deMas === 0 && d.recibidas === 30), true);
+    const r2 = await repo.recibirCantidad(t0.id, LOCAL, 20);
+    igual("Recibir el resto: da justo y se cierra", [r2.faltan, r2.deMas, (await stockDe(A, LOCAL)) - antes], [0, 0, 50]);
+    igual("Recibir el resto: ya no aparece en el frente", (await repo.avisosDe(DEP)).diferencias.some((d) => d.id === t0.id), false);
+    // De mas
+    await repo.mover(A, DEP, { [LOCAL]: 10 });
+    const t3 = (await repo.listarPendientes(LOCAL)).find((t) => t.sku === A && t.cantidad === 10)!;
+    const antes3 = await stockDe(A, LOCAL);
+    const r3 = await repo.recibirCantidad(t3.id, LOCAL, 13);
+    igual("Recibir de mas: entran las 13 y se anotan 3 de mas", [r3.recibidas, r3.deMas, (await stockDe(A, LOCAL)) - antes3], [10, 3, 13]);
+    igual("Recibir de mas: el deposito lo ve hasta marcarlo visto", (await repo.avisosDe(DEP)).diferencias.some((d) => d.id === t3.id && d.deMas === 3), true);
+    await repo.verDeMas(t3.id);
+    igual("Recibir de mas: marcado visto, desaparece", (await repo.avisosDe(DEP)).diferencias.some((d) => d.id === t3.id), false);
+    await debeFallar("Recibir: un envio cerrado no se recibe de nuevo", () => repo.recibirCantidad(t3.id, LOCAL, 1), /ya estaba cerrado/);
+  });
   await paso("Gift cards: venta, caja, pago con varias, saldo a favor y anulacion", async () => {
     const gc = await import("../lib/giftcards");
     const cierre = await import("../lib/cierre");

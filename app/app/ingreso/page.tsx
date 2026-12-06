@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  deshacerIngresoLocal, devolverEnvio, ingresarProducto, obtenerPendientes, recibirTodoElTraslado, totalSucursal,
+  deshacerIngresoLocal, devolverEnvio, ingresarProducto, obtenerPendientes, recibirCantidadTraslado, recibirTodoElTraslado, totalSucursal,
 } from "@/app/actions";
 import { useSucursal, useEscaner } from "@/lib/hooks";
 import { fechaCorta, nombreSucursal, type Producto, type Traslado } from "@/lib/util";
@@ -16,6 +16,7 @@ export default function IngresoLocal() {
   const [mensaje, setMensaje] = useState<Mensaje | null>(null);
   const [enLocal, setEnLocal] = useState<number | null>(null);
   const [version, setVersion] = useState(0);
+  const [llegaron, setLlegaron] = useState<Record<number, string>>({}); // cuanto cuenta el local en cada envio (vacio = todo lo que falta)
   const sucursalRef = useRef(sucursal);
   const refrescar = () => setVersion((v) => v + 1);
 
@@ -58,6 +59,23 @@ export default function IngresoLocal() {
     refrescar();
   }
 
+  async function recibirCantidad(t: Traslado) {
+    const quedan = t.cantidad - t.recibidas;
+    const n = llegaron[t.id] === undefined || llegaron[t.id] === "" ? quedan : Number(llegaron[t.id]);
+    if (!Number.isInteger(n) || n <= 0) return setMensaje({ texto: "Escribí cuántas prendas llegaron (un número mayor a 0).", mala: true });
+    if (n > quedan && !window.confirm(`Esperábamos ${quedan} de "${t.nombre}" y estás recibiendo ${n}: ${n - quedan} de más. ¿Es correcto?`)) return;
+    const r = await recibirCantidadTraslado(t.id, sucursal, n);
+    if (!r.ok) return setMensaje({ texto: r.motivo, mala: true });
+    const x = r.recepcion;
+    setLlegaron(({ [t.id]: _quitar, ...resto }) => resto);
+    setMensaje({
+      texto: x.faltan > 0 ? `Recibiste ${x.recibidas} de ${t.nombre}. Faltan ${x.faltan}: quedan pendientes y el depósito ya lo ve. Si aparecen, ponés cuántas llegaron.`
+        : x.deMas > 0 ? `Recibidas ${x.recibidas} de ${t.nombre} y ${x.deMas} de más: quedaron sumadas al stock y se le avisa al depósito.` : `Recibidas ${x.recibidas} de ${t.nombre}. ¡Completo!`,
+      mala: x.faltan > 0 || x.deMas > 0,
+    });
+    refrescar();
+  }
+
   async function devolver(t: Traslado) {
     if (!window.confirm(`¿Devolver a ${nombreSucursal(t.desde)} lo que falta recibir de "${t.nombre}"?`)) return;
     const r = await devolverEnvio(t.id);
@@ -76,7 +94,7 @@ export default function IngresoLocal() {
   return (
     <>
       <h1>Recibir · {nombreSucursal(sucursal)}</h1>
-      <p className="aviso" style={{ marginTop: -8 }}>Acá se reciben los envíos. Escaneá cada prenda que llega o tocá «Recibir todo».</p>
+      <p className="aviso" style={{ marginTop: -8 }}>Acá se reciben los envíos. Escaneá cada prenda, tocá «Recibir todo», o escribí cuántas llegaron y tocá «Confirmar»: si son menos, lo que falta queda pendiente y el depósito lo ve; si son más, se suma y también se le avisa.</p>
 
       <h2>Te enviaron (pendiente de recibir)</h2>
       <div className="tarjeta" style={{ overflowX: "auto" }}>
@@ -84,14 +102,20 @@ export default function IngresoLocal() {
           <p className="aviso">No hay envíos pendientes para este local.</p>
         ) : (
           <table>
-            <thead><tr><th>Fecha</th><th>Prenda</th><th>Viene de</th><th className="der">Recibidas</th><th></th></tr></thead>
+            <thead><tr><th>Fecha</th><th>Prenda</th><th>Viene de</th><th className="der">Recibidas</th><th className="der">Llegaron ahora</th><th></th></tr></thead>
             <tbody>
               {pendientes.map((t) => (
                 <tr key={t.id}>
                   <td>{fechaCorta(t.fecha)}</td>
                   <td>{t.nombre} <span className="interno">· {t.sku}</span></td>
                   <td>{nombreSucursal(t.desde)}</td>
-                  <td className="der"><strong>{t.recibidas}</strong> de {t.cantidad}</td>
+                  <td className="der"><strong>{t.recibidas}</strong> de {t.cantidad}{t.faltantePor && <><br /><small className="sin-stock">faltan {t.cantidad - t.recibidas} (avisado)</small></>}</td>
+                  <td className="der" style={{ whiteSpace: "nowrap" }}>
+                    <input type="number" inputMode="numeric" min={1} value={llegaron[t.id] ?? ""} placeholder={String(t.cantidad - t.recibidas)} aria-label={`Cuántas llegaron de ${t.nombre}`}
+                      onChange={(e) => setLlegaron((m) => ({ ...m, [t.id]: e.target.value }))} onWheel={(e) => e.currentTarget.blur()}
+                      onKeyDown={(e) => { if (e.key === "Enter") recibirCantidad(t); }} style={{ width: 80 }} />{" "}
+                    <button className="chico" onClick={() => recibirCantidad(t)}>Confirmar</button>
+                  </td>
                   <td className="der" style={{ whiteSpace: "nowrap" }}>
                     <button className="chico" onClick={() => recibirTodo(t)}>Recibir todo</button>{" "}
                     <button className="chico" onClick={() => devolver(t)}>Devolver</button>

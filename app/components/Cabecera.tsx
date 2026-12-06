@@ -3,17 +3,17 @@ import Link from "next/link";
 import { Logo } from "@/components/Logo";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { avisoPrecios, avisosEnvios } from "@/app/actions";
+import { avisoPrecios, avisosEnvios, diferenciaVista } from "@/app/actions";
 import { cerrarSesionAccion } from "@/app/login/acciones";
 import { useSesion } from "@/components/SesionContext";
 import { empresa } from "@/lib/empresa.config";
 import { useAvanzado, useSucursal } from "@/lib/hooks";
 import { menuDe, momentoDe } from "@/lib/menu";
 import { NOMBRE_ROL } from "@/lib/seguridad/permisos";
-import type { AvisoEnvio } from "@/lib/repo";
+import type { AvisoDiferencia, AvisoEnvio } from "@/lib/repo";
 import { nombreSucursal } from "@/lib/util";
 
-type Avisos = { entrantes: AvisoEnvio[]; salientes: AvisoEnvio[] };
+type Avisos = { entrantes: AvisoEnvio[]; salientes: AvisoEnvio[]; diferencias: AvisoDiferencia[] };
 
 export function Cabecera() {
   const pathname = usePathname();
@@ -21,7 +21,7 @@ export function Cabecera() {
   const sesion = useSesion();
   const [sucursal, setSucursal] = useSucursal();
   const [avanzado, setAvanzado] = useAvanzado();
-  const [avisos, setAvisos] = useState<Avisos>({ entrantes: [], salientes: [] });
+  const [avisos, setAvisos] = useState<Avisos>({ entrantes: [], salientes: [], diferencias: [] });
   // El menu del usuario se cierra al tocar afuera o al cambiar de pantalla.
   const menuUsuario = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -124,7 +124,7 @@ export function Cabecera() {
           </div>
         </div>
       )}
-      <AvisosEnvios avisos={avisos} enRecibir={pathname === "/ingreso"} verEnvios={sesion.permisos.includes("cancelar_envio")} />
+      <AvisosEnvios avisos={avisos} enRecibir={pathname === "/ingreso"} verEnvios={sesion.permisos.includes("cancelar_envio")} alVer={(id) => { setAvisos((a) => ({ ...a, diferencias: a.diferencias.filter((x) => x.id !== id) })); diferenciaVista(id); }} />
     </div>
   );
 }
@@ -133,13 +133,24 @@ const horasDesde = (iso: string) => Math.floor((Date.now() - new Date(iso).getTi
 const hace = (h: number) => (h < 1 ? "hace un rato" : h < 48 ? `hace ${h} h` : `hace ${Math.floor(h / 24)} días`);
 const prendas = (n: number) => `${n} ${n === 1 ? "prenda" : "prendas"}`;
 
-function AvisosEnvios({ avisos, enRecibir, verEnvios }: { avisos: Avisos; enRecibir: boolean; verEnvios: boolean }) {
+function AvisosEnvios({ avisos, enRecibir, verEnvios, alVer }: { avisos: Avisos; enRecibir: boolean; verEnvios: boolean; alVer: (id: number) => void }) {
   const limite = empresa.avisoSinRecibirHoras;
   // Lo que mando esta sucursal solo se avisa si ya paso el limite: antes es normal que este en camino.
   const atrasados = avisos.salientes.filter((a) => horasDesde(a.desde) >= limite);
-  if (avisos.entrantes.length === 0 && atrasados.length === 0) return null;
+  if (avisos.entrantes.length === 0 && atrasados.length === 0 && avisos.diferencias.length === 0) return null;
   return (
     <div className="avisos">
+      {avisos.diferencias.map((d) => d.deMas > 0 ? (
+        <div key={"d" + d.id} className="aviso-envio">
+          <span>➕ {nombreSucursal(d.destino)} recibió <strong>{prendas(d.deMas)} de más</strong> de {d.nombre} (se mandaron {d.cantidad})</span>
+          <button className="boton" onClick={() => alVer(d.id)}>Entendido</button>
+        </div>
+      ) : (
+        <div key={"d" + d.id} className="aviso-envio atrasado">
+          <span>⚠️ {nombreSucursal(d.destino)} solo encontró <strong>{d.recibidas} de las {d.cantidad}</strong> de {d.nombre} · faltan {d.cantidad - d.recibidas}{d.por ? ` · avisó ${d.por}` : ""}</span>
+          {verEnvios && <Link href="/deposito" className="boton">Ver envíos</Link>}
+        </div>
+      ))}
       {!enRecibir && avisos.entrantes.map((a) => {
         const h = horasDesde(a.desde);
         return (
