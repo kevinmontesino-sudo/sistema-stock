@@ -80,6 +80,18 @@ export async function productoSinCargar(nombre: string, precio: number) {
   return seguro("vender", async () => ({ producto: await repo.productoSinCargar({ nombre: txt(nombre), precio: ent(precio) }) }));
 }
 
+// Varias prendas juntas (para actualizar stock y precio de una venta que se esta cargando).
+export async function obtenerProductos(skus: string[]) {
+  return seguro("catalogo", async () => {
+    const productos = [];
+    for (const s of [...new Set((Array.isArray(skus) ? skus : []).slice(0, 500).map(txt))]) {
+      const p = await repo.productoPorSku(s);
+      if (p) productos.push(p);
+    }
+    return { productos };
+  });
+}
+
 export async function obtenerProducto(sku: string) {
   return seguro("catalogo", async () => {
     const producto = await repo.productoPorSku(txt(sku));

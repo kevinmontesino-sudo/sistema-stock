@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { buscarProductos, cajaDeHoy, cobrarVenta, datosMayoristas, marcarRegaloAccion, obtenerMediosPago, obtenerNota, obtenerProducto, productoSinCargar, promosDeHoy, retiroEmpresaAccion, vendedoresDeCaja } from "@/app/actions";
+import { buscarProductos, cajaDeHoy, cobrarVenta, datosMayoristas, marcarRegaloAccion, obtenerMediosPago, obtenerNota, obtenerProducto, obtenerProductos, productoSinCargar, promosDeHoy, retiroEmpresaAccion, vendedoresDeCaja } from "@/app/actions";
 import type { Vendedor } from "@/lib/repo";
 import { Ticket, TicketCortesia, type DatosTicket } from "@/components/Ticket";
 import { DEPOSITO, empresa } from "@/lib/empresa.config";
@@ -31,6 +31,14 @@ type Caja = { id: string; nombre: string; ventas: number; total: number };
 const hashTexto = (t: string) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return h.toString(36); };
 const ES_SKU = /^[a-z]{3}\d{6}$/i;
 const SIN_LINEAS: Linea[] = [];
+// La venta que se esta cargando se guarda en esta PC: si se recarga la pagina, se corta internet o se cierra sola, no se pierde.
+const claveBorrador = (suc: string) => `venta-en-curso:${suc}`;
+const BORRADOR_HORAS = 24;
+type Borrador = {
+  cuando: number; clave: string; items: Linea[]; esRegalo: boolean; vendedorId: number | null; vendedor2Id: number | null; compartida: boolean;
+  medioSel: string | null; mixto: boolean; pago1: string; pago2: string; entrega1: string;
+  especial: { pct: number; motivo: string; autorizo: string; curvaPlus?: boolean } | null; clienteCuenta: number | null;
+};
 
 // Stocks de los que puede vender un local: el deposito puede usar tambien el de San Lorenzo.
 // De que stocks vende este local. Una cuenta de deposito con local asignado (ej. Depósito Zelarrayan) vende solo de ese local.
@@ -111,14 +119,57 @@ export default function VentaPage() {
 
   useEffect(() => { lineasRef.current = lineas; }, [lineas]);
 
+  // Vuelve a pedir el stock y el precio de las prendas cargadas (pudieron venderse o mandarse a otro local mientras se cargaba la venta).
+  const refrescarStock = useCallback(async (items: Linea[]) => {
+    if (!items.length) return;
+    const r = await obtenerProductos(items.map((l) => l.producto.sku)).catch(() => null);
+    if (!r?.ok) return;
+    const nuevos = new Map(r.productos.map((p) => [p.sku, p]));
+    setCarrito((c) => ({ ...c, items: c.items.map((l) => ({ ...l, producto: nuevos.get(l.producto.sku) ?? l.producto })) }));
+  }, []);
+
+  const [borradorDe, setBorradorDe] = useState(""); // local del que ya se leyo la venta guardada
+  const [recuperada, setRecuperada] = useState(false);
+  const vendedoresGuardados = useRef<{ suc: string; v: number | null; v2: number | null; comp: boolean } | null>(null);
+  useEffect(() => {
+    let d: Borrador | null = null;
+    try { d = JSON.parse(localStorage.getItem(claveBorrador(sucursal)) ?? "null"); } catch { d = null; }
+    if (d?.items?.length && Date.now() - d.cuando < BORRADOR_HORAS * 3_600_000) {
+      vendedoresGuardados.current = { suc: sucursal, v: d.vendedorId, v2: d.vendedor2Id, comp: d.compartida };
+      claveCobro.current = d.clave;
+      setCarrito({ suc: sucursal, items: d.items });
+      setVendedorId(d.vendedorId); setVendedor2Id(d.vendedor2Id); setCompartida(d.compartida);
+      setEsRegalo(d.esRegalo); setMedioSel(d.medioSel); setMixto(d.mixto); setPago1(d.pago1); setPago2(d.pago2); setEntrega1(d.entrega1);
+      setEspecial(d.especial); setClienteCuenta(d.clienteCuenta);
+      setRecuperada(true);
+      refrescarStock(d.items);
+    } else setRecuperada(false);
+    setBorradorDe(sucursal);
+  }, [sucursal, refrescarStock]);
+  useEffect(() => {
+    if (borradorDe !== sucursal || carrito.suc !== sucursal) return;
+    try {
+      if (!carrito.items.length) return localStorage.removeItem(claveBorrador(sucursal));
+      const d: Borrador = { cuando: Date.now(), clave: claveCobro.current, items: carrito.items, esRegalo, vendedorId, vendedor2Id, compartida, medioSel, mixto, pago1, pago2, entrega1, especial: especialSel, clienteCuenta };
+      localStorage.setItem(claveBorrador(sucursal), JSON.stringify(d));
+    } catch { /* sin lugar en el navegador: se sigue vendiendo igual */ }
+  }, [borradorDe, sucursal, carrito, esRegalo, vendedorId, vendedor2Id, compartida, medioSel, mixto, pago1, pago2, entrega1, especialSel, clienteCuenta]);
+  function empezarDeCero() {
+    setLineas(() => []);
+    setRecuperada(false);
+    setVendedorId(null); setVendedor2Id(null); setCompartida(false); setEsRegalo(false); setMedioSel(null); setMixto(false); setEntrega1(""); setEspecial(null); setClienteCuenta(null); setAviso("");
+    claveCobro.current = crypto.randomUUID();
+  }
+
   useEffect(() => {
     let vivo = true;
     vendedoresDeCaja(sucursal).then((r) => {
       if (!vivo || !r.ok) return;
       setVend({ suc: sucursal, lista: r.vendedores });
-      setVendedorId(null);
-      setVendedor2Id(null);
-      setCompartida(false);
+      const g = vendedoresGuardados.current?.suc === sucursal ? vendedoresGuardados.current : null;
+      setVendedorId(g?.v ?? null);
+      setVendedor2Id(g?.v2 ?? null);
+      setCompartida(g?.comp ?? false);
       setVerOtros(false);
     });
     return () => { vivo = false; };
@@ -427,11 +478,14 @@ export default function VentaPage() {
     const segundo = compartida && !clienteCuenta ? vendedor2Id : null;
     setCobrando(true);
     const cobradas = pagas.filter((l) => l.cant > 0);
-    const r = await cobrarVenta(sucursal, cobradas.map((l) => ({ sku: l.producto.sku, cant: l.cant, origen: l.origen, faltante: l.faltante ?? null, promoManualId: manualPromo(l)?.id ?? null })), pagos, `${claveCobro.current}-${hashTexto(JSON.stringify([sucursal, cobradas.map((l) => [l.producto.sku, l.cant, l.origen, l.faltante ?? null, manualPromo(l)?.id ?? null]), pagos, especial, calc.total, regalosCarrito, vendedorId, segundo]))}`, especial, calc.total, regalosCarrito, vendedorId, cliente && medioSel ? { clienteId: cliente.id, medio: medioSel, autorizo: superaLimite ? autorizoCuenta.trim() : undefined } : null, segundo);
+    const r = await cobrarVenta(sucursal, cobradas.map((l) => ({ sku: l.producto.sku, cant: l.cant, origen: l.origen, faltante: l.faltante ?? null, promoManualId: manualPromo(l)?.id ?? null })), pagos, `${claveCobro.current}-${hashTexto(JSON.stringify([sucursal, cobradas.map((l) => [l.producto.sku, l.cant, l.origen, l.faltante ?? null, manualPromo(l)?.id ?? null]), pagos, especial, calc.total, regalosCarrito, vendedorId, segundo]))}`, especial, calc.total, regalosCarrito, vendedorId, cliente && medioSel ? { clienteId: cliente.id, medio: medioSel, autorizo: superaLimite ? autorizoCuenta.trim() : undefined } : null, segundo).catch(() => null);
     setCobrando(false);
+    if (!r) return setAviso("No hubo respuesta del sistema. Lo cargado quedó guardado en esta PC: recargá la página (F5), mirá en «Ventas» que no figure ya y tocá Cobrar de nuevo.");
     // Si fallo (por ejemplo, cambiaron las promos), se vuelven a pedir: la pantalla muestra el total nuevo.
-    if (!r.ok) { setRecargaPromos((x) => x + 1); return setAviso(r.motivo); }
+    if (!r.ok) { setRecargaPromos((x) => x + 1); refrescarStock(lineas); return setAviso(r.motivo); }
     claveCobro.current = crypto.randomUUID();
+    vendedoresGuardados.current = null;
+    setRecuperada(false);
     const saldos = usos.filter((u) => u.saldo - u.monto > 0 && u.monto > 0).map((u) => ({ codigo: u.codigo, saldo: u.saldo - u.monto }));
     setSaldoNota(saldos);
     setNotas([]);
@@ -560,6 +614,11 @@ export default function VentaPage() {
           </form>
         )}
       </div>
+      {recuperada && lineas.length > 0 && (
+        <p className="alerta no-print" role="status" style={{ margin: "0 0 12px", fontSize: 15 }}>
+          Se recuperó la venta que estaba cargada en esta PC. <button type="button" className="chico" onClick={() => { if (confirm("¿Borrar todo lo cargado y empezar de cero?")) empezarDeCero(); }}>Empezar de cero</button>
+        </p>
+      )}
       {aviso && <p className="alerta mala no-print" role="alert" style={{ margin: "0 0 12px", fontSize: 16 }}>{aviso}</p>}
       {pregunta && (
         <div className="alerta no-print" role="alertdialog" style={{ margin: "0 0 12px", fontSize: 16, background: "#fff3c4", color: "#000", border: "1px solid #e0b100" }}>
@@ -888,6 +947,13 @@ export default function VentaPage() {
           <input type="checkbox" checked={esRegalo} onChange={(e) => setEsRegalo(e.target.checked)} />
           <span>🎁 <strong>Es regalo</strong> <span className="aviso">· salen dos tickets: el del cliente con el importe y uno de regalo sin precios ❤</span></span>
         </label>
+        {lineas.some((l) => l.cant > topeLinea(l)) && (
+          <div className="alerta mala" role="alert" style={{ margin: "0 0 8px", fontSize: 15 }}>
+            <strong>Así no se puede cobrar: no alcanza el stock.</strong> Cambiá «Sale del stock de», bajá la cantidad o quitá la prenda.
+            {lineas.filter((l) => l.cant > topeLinea(l)).map((l) => <div key={claveLinea(l)}>{l.producto.nombre} ({l.producto.sku}): pide {l.cant} y hay {l.producto.stock[l.origen] ?? 0} en {nombreSucursal(l.origen)}</div>)}
+          </div>
+        )}
+        {aviso && <p className="alerta mala" style={{ margin: "0 0 8px", fontSize: 16 }}>{aviso}</p>}
         <button className="principal boton-cobrar" onClick={cobrar}
           disabled={lineas.length === 0 || !calc || !calc.ok || cobrando}>
           {cobrando ? "Registrando…" : textoCobrar}
