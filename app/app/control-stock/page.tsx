@@ -5,7 +5,7 @@ import { activarPrecioNuevo, contarPrenda, corregirControl, datosControl, termin
 import { useSesion } from "@/components/SesionContext";
 import { Etiqueta, type DatosEtiqueta } from "@/components/Etiqueta";
 import { empresa } from "@/lib/empresa.config";
-import { anotarEtiquetas, enviarEtiquetas } from "@/lib/enviarEtiquetas";
+import { anotarEtiquetas, confirmarSiRepite, enviarEtiquetas } from "@/lib/enviarEtiquetas";
 import { useAltoEtiqueta, useEscaner, useModoEtiquetas, useSucursal } from "@/lib/hooks";
 import { imprimir } from "@/lib/imprimir";
 import type { FilaControl } from "@/lib/control";
@@ -137,6 +137,7 @@ function ControlStock() {
     const total = lista.reduce((s, x) => s + x.cantidad, 0);
     if (total === 0) return setMsg({ texto: "No hay etiquetas para imprimir.", mala: true });
     if (total > 100 && !window.confirm(`Vas a imprimir ${total} etiquetas. Revisá que haya rollo. ¿Imprimir?`)) return;
+    if (!confirmarSiRepite(lista.map((x) => ({ sku: x.fila.sku, cantidad: x.cantidad })))) return;
     setOcupado(true);
     const todas = lista.flatMap(({ fila, cantidad }) => Array.from({ length: cantidad }, () => ({ sku: fila.sku, nombre: fila.nombre, precios: modo === "precios" ? fila.precios : fila.preciosActuales, altoMm: altoEtiq })));
     // Una etiqueta con el precio viejo no cuenta como reetiquetado: no se anota.

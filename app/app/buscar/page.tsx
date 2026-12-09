@@ -4,7 +4,7 @@ import { usePuede } from "@/components/SesionContext";
 import { ajustarEnCaminoProducto, ajustarStockProducto, buscarProductos, editarProducto, eliminarProducto, ingresosProducto, obtenerMediosPago, reimprimirEtiqueta } from "@/app/actions";
 import { Etiqueta } from "@/components/Etiqueta";
 import { empresa } from "@/lib/empresa.config";
-import { anotarEtiquetas, enviarEtiquetas } from "@/lib/enviarEtiquetas";
+import { anotarEtiquetas, confirmarSiRepite, enviarEtiquetas } from "@/lib/enviarEtiquetas";
 import { useDebounced, useModoEtiquetas, useAltoEtiqueta, useSucursal } from "@/lib/hooks";
 import { fechaCorta, fmtMonto, nombreSucursal, pesos, precioDeMedio, preciosDe, soloDigitos, type MedioPago, type Producto } from "@/lib/util";
 
@@ -66,6 +66,7 @@ export default function Buscar() {
   async function imprimirEtiqueta() {
     if (!elegido || ocupado) return;
     if (cantidadEtiq > 10 && !window.confirm(`¿Imprimir ${cantidadEtiq} etiquetas de ${elegido.nombre}?`)) return;
+    if (!confirmarSiRepite([{ sku: elegido.sku, cantidad: cantidadEtiq }])) return;
     setOcupado(true);
     setMensaje(null);
     const r0 = await reimprimirEtiqueta(elegido.sku, parseInt(cantEtiq) || 0);
