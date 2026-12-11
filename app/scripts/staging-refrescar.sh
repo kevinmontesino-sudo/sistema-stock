@@ -19,9 +19,12 @@ RAIZ="$(cd "$(dirname "$0")/../.." && pwd)"
 DB_DIR="$RAIZ/db"
 
 # Migraciones que NO se repiten: crean el esquema desde cero, borran columnas o crean usuarios de la base.
-#   001 esquema inicial, 002 duenos, 003 columnas sin "if not exists", 010 usuario stock_web (clave de ejemplo), 011 borra la columna codigo.
+#   001 esquema inicial, 002 duenos, 003 columnas sin "if not exists", 010 usuario stock_web (clave de ejemplo), 011 borra la columna codigo,
+#   015 vuelve a poner un control de llaves viejo que ya no admite las llaves nuevas (el respaldo ya lo trae aplicado).
 # Todas las demas (004-009, 012 en adelante, y las nuevas que se agreguen) estan escritas para poder correrse de nuevo.
-NO_REPETIR=" 001 002 003 010 011 "
+NO_REPETIR=" 001 002 003 010 011 015 "
+# Hasta este numero ya estan todas en la base real (y por lo tanto en el respaldo): volver a correr algunas viejas falla con los datos de hoy.
+YA_EN_LA_REAL=42
 
 error() { echo "ERROR: $*" >&2; exit 1; }
 
@@ -72,6 +75,7 @@ for f in "$DB_DIR"/[0-9][0-9][0-9]_*.sql; do
   nombre=$(basename "$f")
   num=${nombre%%_*}
   case "$NO_REPETIR" in *" $num "*) continue;; esac
+  [ "$((10#$num))" -le "$YA_EN_LA_REAL" ] && continue   # el respaldo ya las trae aplicadas
   if ! psql_st --single-transaction -f "$f" >/dev/null 2>"$ERR"; then
     cat "$ERR" >&2
     error "fallo la migracion $nombre sobre la copia de pruebas. Arreglala (tiene que poder correrse de nuevo) y refresca otra vez."

@@ -11,6 +11,7 @@ import { compartirTicketPdf } from "@/lib/ticketPdf";
 import { usePuede, useSesion } from "@/components/SesionContext";
 import { aplicaManual, automaticas, descripcionPromo, descuentoEspecial, esManualNxm, manualesDe, mediosParaPromo, mejorPromoConManuales, precioConManual, promosParaMedios, sugerenciaPromo, textoMedios, textoPromo, TOPE_PCT, valeConMedios, type Promo } from "@/lib/promos";
 import { useAutoTicket, useDebounced, useSucursal, useEscaner } from "@/lib/hooks";
+import { esDelPackSolo, PACK, packsPosibles, sumarPacks } from "@/lib/pack";
 import {
   calcularPagos, precioEn, fmtMonto, mediosDelCarrito, ES_CODIGO_NOTA, ES_CODIGO_VENTA, aplicarVales, nombreVale, nombreSucursal, pctTexto, pesos, precioMedio, soloDigitos,
   type MedioPago, type NotaCredito, type PagoEntrada, type Producto,
@@ -37,7 +38,7 @@ const BORRADOR_HORAS = 24;
 type Borrador = {
   cuando: number; clave: string; items: Linea[]; esRegalo: boolean; vendedorId: number | null; vendedor2Id: number | null; compartida: boolean;
   medioSel: string | null; mixto: boolean; pago1: string; pago2: string; entrega1: string;
-  especial: { pct: number; motivo: string; autorizo: string; curvaPlus?: boolean } | null; clienteCuenta: number | null;
+  especial: { pct: number; motivo: string; autorizo: string; curvaPlus?: boolean } | null; clienteCuenta: number | null; packs?: number;
 };
 
 // Stocks de los que puede vender un local: el deposito puede usar tambien el de San Lorenzo.
@@ -64,6 +65,10 @@ export default function VentaPage() {
     (fn: (l: Linea[]) => Linea[]) => setCarrito((c) => ({ suc: sucursal, items: fn(c.suc === sucursal ? c.items : []) })),
     [sucursal],
   );
+  // Pack Regalo: cuantos van en la venta (tambien pertenecen a una sucursal) y las prendas del pack, para mostrar el stock.
+  const [packsEst, setPacksEst] = useState<{ suc: string; n: number }>({ suc: sucursal, n: 0 });
+  const packs = packsEst.suc === sucursal ? packsEst.n : 0;
+  const ponerPacks = useCallback((n: number) => setPacksEst({ suc: sucursal, n: Math.max(0, n) }), [sucursal]);
   const [manual, setManual] = useState("");
   const [aviso, setAviso] = useState("");
   const [pregunta, setPregunta] = useState<Producto | null>(null); // prenda sin stock en el sistema: se pregunta si esta igual en el local
@@ -134,10 +139,11 @@ export default function VentaPage() {
   useEffect(() => {
     let d: Borrador | null = null;
     try { d = JSON.parse(localStorage.getItem(claveBorrador(sucursal)) ?? "null"); } catch { d = null; }
-    if (d?.items?.length && Date.now() - d.cuando < BORRADOR_HORAS * 3_600_000) {
+    if ((d?.items?.length || d?.packs) && Date.now() - d.cuando < BORRADOR_HORAS * 3_600_000) {
       vendedoresGuardados.current = { suc: sucursal, v: d.vendedorId, v2: d.vendedor2Id, comp: d.compartida };
       claveCobro.current = d.clave;
       setCarrito({ suc: sucursal, items: d.items });
+      setPacksEst({ suc: sucursal, n: d.packs ?? 0 });
       setVendedorId(d.vendedorId); setVendedor2Id(d.vendedor2Id); setCompartida(d.compartida);
       setEsRegalo(d.esRegalo); setMedioSel(d.medioSel); setMixto(d.mixto); setPago1(d.pago1); setPago2(d.pago2); setEntrega1(d.entrega1);
       setEspecial(d.especial); setClienteCuenta(d.clienteCuenta);
@@ -149,13 +155,14 @@ export default function VentaPage() {
   useEffect(() => {
     if (borradorDe !== sucursal || carrito.suc !== sucursal) return;
     try {
-      if (!carrito.items.length) return localStorage.removeItem(claveBorrador(sucursal));
-      const d: Borrador = { cuando: Date.now(), clave: claveCobro.current, items: carrito.items, esRegalo, vendedorId, vendedor2Id, compartida, medioSel, mixto, pago1, pago2, entrega1, especial: especialSel, clienteCuenta };
+      if (!carrito.items.length && !packs) return localStorage.removeItem(claveBorrador(sucursal));
+      const d: Borrador = { cuando: Date.now(), clave: claveCobro.current, items: carrito.items, esRegalo, vendedorId, vendedor2Id, compartida, medioSel, mixto, pago1, pago2, entrega1, especial: especialSel, clienteCuenta, packs };
       localStorage.setItem(claveBorrador(sucursal), JSON.stringify(d));
     } catch { /* sin lugar en el navegador: se sigue vendiendo igual */ }
-  }, [borradorDe, sucursal, carrito, esRegalo, vendedorId, vendedor2Id, compartida, medioSel, mixto, pago1, pago2, entrega1, especialSel, clienteCuenta]);
+  }, [borradorDe, sucursal, carrito, esRegalo, vendedorId, vendedor2Id, compartida, medioSel, mixto, pago1, pago2, entrega1, especialSel, clienteCuenta, packs]);
   function empezarDeCero() {
     setLineas(() => []);
+    ponerPacks(0);
     setRecuperada(false);
     setVendedorId(null); setVendedor2Id(null); setCompartida(false); setEsRegalo(false); setMedioSel(null); setMixto(false); setEntrega1(""); setEspecial(null); setClienteCuenta(null); setAviso("");
     claveCobro.current = crypto.randomUUID();
@@ -220,6 +227,7 @@ export default function VentaPage() {
 
   // Solo se puede vender lo que hay en esta sucursal.
   const agregarProducto = useCallback((p: Producto) => {
+    if (esDelPackSolo(p.sku)) return setAviso(`Los soquetes x3 sueltos son solo para el ${PACK.nombre}: usá el botón «${PACK.nombre}».`);
     const origenes = origenesDe(sucursal, origenFijo);
     const hayEn = (o: string) => p.stock[o] ?? 0;
     const usadas = (o: string) => lineasRef.current.filter((x) => x.producto.sku === p.sku && x.origen === o).reduce((s, x) => s + x.cant, 0);
@@ -347,7 +355,36 @@ export default function VentaPage() {
     });
     return () => { vivo = false; };
   }, [consulta, sucursal, origenFijo, ordenar]);
-  const lista = consulta ? sugeridas : [];
+  const lista = consulta ? sugeridas.filter((p) => !esDelPackSolo(p.sku)) : [];
+
+  // Pack Regalo: se vende en los locales. Antes de agregarlo se mira que alcancen la remera, el boxer y las medias.
+  const origenPack = origenesDe(sucursal, origenFijo)[0];
+  const hayPack = PACK.locales.includes(origenPack);
+  async function agregarPack() {
+    const r = await obtenerProductos([PACK.remera, PACK.boxer, PACK.porcion, PACK.docena]).catch(() => null);
+    if (!r?.ok) return setAviso("No se pudo consultar el stock del pack. Probá de nuevo.");
+    const hay = (sku: string) => r.productos.find((p) => p.sku === sku)?.stock[origenPack] ?? 0;
+    // Lo que ya esta cargado suelto en esta venta no se puede usar dos veces.
+    const suelto = (sku: string) => lineasRef.current.filter((l) => l.producto.sku === sku && l.origen === origenPack).reduce((s, l) => s + l.cant, 0);
+    const h = { remera: hay(PACK.remera) - suelto(PACK.remera), boxer: hay(PACK.boxer) - suelto(PACK.boxer), porciones: hay(PACK.porcion), docenas: hay(PACK.docena) - suelto(PACK.docena) };
+    if (packsPosibles(h) <= packs) {
+      const falta = h.remera <= packs ? "la remera" : h.boxer <= packs ? "el bóxer" : "las medias";
+      return setAviso(`No se puede armar ${packs ? "otro" : "el"} ${PACK.nombre}: no alcanza ${falta} en ${nombreSucursal(origenPack)}.`);
+    }
+    setAviso("");
+    setUltima(null);
+    ponerPacks(packs + 1);
+    // Solo efectivo: se deja elegido y se limpia lo que no va con un pack.
+    setMedioSel("efectivo"); setMixto(false); setEntrega1(""); setNotas([]); setCodigoGift(null); setClienteCuenta(null);
+  }
+
+  // Con un pack en la venta no corren gift cards ni notas (se paga solo en efectivo).
+  useEffect(() => {
+    if (!packs || !notas.length) return;
+    setNotas([]);
+    setCodigoGift(null);
+    setAviso(`El ${PACK.nombre} se paga solo en efectivo: en esta venta no se puede usar gift card ni nota de crédito.`);
+  }, [packs, notas.length]);
 
   async function confirmar() {
     const t = manual.trim();
@@ -387,7 +424,8 @@ export default function VentaPage() {
   const pagas = useMemo(() => conPrecio.map((l) => ({ ...l, cant: l.cant - Math.min(l.regalo ?? 0, l.cant) })), [conPrecio]);
   const regalosCarrito = lineas.filter((l) => (l.regalo ?? 0) > 0).map((l) => ({ sku: l.producto.sku, cant: Math.min(l.regalo!, l.cant), origen: l.origen }));
   const unidadesRegalo = regalosCarrito.reduce((s, g) => s + g.cant, 0);
-  const soloCortesia = lineas.length > 0 && unidadesRegalo > 0 && pagas.every((l) => l.cant === 0);
+  const soloCortesia = lineas.length > 0 && unidadesRegalo > 0 && pagas.every((l) => l.cant === 0) && !packs;
+  const hayCarrito = lineas.length > 0 || packs > 0;
   const cantidadTotal = pagas.reduce((s, f) => s + f.cant, 0);
   // Promo: la mejor de las de hoy (no se acumulan). El descuento especial la reemplaza. Al cobrar, el servidor recalcula todo.
   const idsElegidos = mixto ? ((parseInt(entrega1) || 0) > 0 ? [pago1, pago2] : []) : medioSel ? [medioSel] : [];
@@ -433,7 +471,12 @@ export default function VentaPage() {
   const pagos: PagoEntrada[] = !pagosVale.length ? pagosBase
     : restoLista === 0 ? [...pagosVale, { medioId: "transferencia", monto: null }]
     : pagosBase.length ? [...pagosVale, ...pagosBase] : [];
-  const calc = pagos.length ? calcularPagos(neto, [...mediosVenta, ...mediosVale], pagos) : null;
+  // Con packs: lo demas se calcula como siempre (en efectivo) y los packs se suman a precio fijo, igual que en el servidor.
+  const calcResto = pagos.length && (!packs || lineas.length) ? calcularPagos(neto, [...mediosVenta, ...mediosVale], pagos) : null;
+  const pctEfectivo = medios.find((m) => m.id === "efectivo")?.ajustePct ?? 0;
+  const calc: typeof calcResto = !packs ? calcResto
+    : !pagos.length || (calcResto && !calcResto.ok) ? calcResto
+    : ((p) => ({ ok: true as const, pagos: p, total: p.reduce((t, x) => t + x.monto, 0) }))(sumarPacks(calcResto?.ok ? calcResto.pagos : [], packs, pctEfectivo));
   const otroDe = (id: string) => (id === "efectivo" ? "transferencia" : id === "transferencia" ? "efectivo" : "transferencia");
   function elegirPago1(id: string) {
     setPago1(id);
@@ -472,13 +515,14 @@ export default function VentaPage() {
   async function cobrar() {
     if (cobrando || !calc || !calc.ok) return;
     if (vuelto !== null && vuelto < 0) return setAviso(`El cliente entrega menos de lo que falta en efectivo (${pesos(pagoEfectivo!.monto)})`);
+    if (packs && (cliente || notas.length || medioSel !== "efectivo" || mixto)) return setAviso(`El ${PACK.nombre} se paga solo en efectivo.`);
     if (cliente && notas.length) return setAviso("Una venta a cuenta no se paga con nota de crédito ni gift card: quitalas o elegí «venta normal».");
     if (cliente && superaLimite && autorizoCuenta.trim().length < 2) return setAviso(`${cliente.nombre} se pasa de su límite de deuda: anotá quién lo autorizó (su vendedor o Tomás).`);
     if (compartida && !clienteCuenta && vendedorId !== null && vendedor2Id === null) return setAviso("Marcaste comisión compartida: elegí el segundo vendedor o destildala.");
     const segundo = compartida && !clienteCuenta ? vendedor2Id : null;
     setCobrando(true);
     const cobradas = pagas.filter((l) => l.cant > 0);
-    const r = await cobrarVenta(sucursal, cobradas.map((l) => ({ sku: l.producto.sku, cant: l.cant, origen: l.origen, faltante: l.faltante ?? null, promoManualId: manualPromo(l)?.id ?? null })), pagos, `${claveCobro.current}-${hashTexto(JSON.stringify([sucursal, cobradas.map((l) => [l.producto.sku, l.cant, l.origen, l.faltante ?? null, manualPromo(l)?.id ?? null]), pagos, especial, calc.total, regalosCarrito, vendedorId, segundo]))}`, especial, calc.total, regalosCarrito, vendedorId, cliente && medioSel ? { clienteId: cliente.id, medio: medioSel, autorizo: superaLimite ? autorizoCuenta.trim() : undefined } : null, segundo).catch(() => null);
+    const r = await cobrarVenta(sucursal, cobradas.map((l) => ({ sku: l.producto.sku, cant: l.cant, origen: l.origen, faltante: l.faltante ?? null, promoManualId: manualPromo(l)?.id ?? null })), pagos, `${claveCobro.current}-${hashTexto(JSON.stringify([sucursal, cobradas.map((l) => [l.producto.sku, l.cant, l.origen, l.faltante ?? null, manualPromo(l)?.id ?? null]), pagos, especial, calc.total, regalosCarrito, vendedorId, segundo, packs]))}`, especial, calc.total, regalosCarrito, vendedorId, cliente && medioSel ? { clienteId: cliente.id, medio: medioSel, autorizo: superaLimite ? autorizoCuenta.trim() : undefined } : null, segundo, packs).catch(() => null);
     setCobrando(false);
     if (!r) return setAviso("No hubo respuesta del sistema. Lo cargado quedó guardado en esta PC: recargá la página (F5), mirá en «Ventas» que no figure ya y tocá Cobrar de nuevo.");
     // Si fallo (por ejemplo, cambiaron las promos), se vuelven a pedir: la pantalla muestra el total nuevo.
@@ -510,6 +554,7 @@ export default function VentaPage() {
     if (autoTicket) setAImprimir(true);
     if (!esRegalo || comoImprimir === "ambos") { if (!cliente) setAviso(""); }
     setLineas(() => []);
+    ponerPacks(0);
     setEspecial(null);
     setFormEsp({ pct: "", motivo: "", autorizo: "" });
     setVerEsp(false);
@@ -546,7 +591,7 @@ export default function VentaPage() {
   const filasCaja = caja.filas.filter((c) => c.id !== "nota_credito");
   const notasCaja = caja.filas.find((c) => c.id === "nota_credito");
   const totalCaja = filasCaja.reduce((s, c) => s + c.total, 0);
-  const textoCobrar = !lineas.length ? "Cobrar"
+  const textoCobrar = !hayCarrito ? "Cobrar"
     : !calc ? (mixto ? "Escribí cuánto entrega el cliente" : "Elegí cómo paga")
     : !calc.ok ? "Completá el pago"
     : cliente ? `Registrar ${pesos(calc.total)} a cuenta de ${cliente.nombre} · ${calc.pagos[0].nombre} acordado`
@@ -614,7 +659,13 @@ export default function VentaPage() {
           </form>
         )}
       </div>
-      {recuperada && lineas.length > 0 && (
+      {hayPack && (
+        <div className="no-print" style={{ margin: "0 0 12px" }}>
+          <button type="button" className="principal" style={{ fontSize: 16 }} onClick={agregarPack}>🎁 {PACK.nombre} · {pesos(PACK.precio)}</button>
+          <span className="aviso" style={{ marginLeft: 8 }}>Remera + bóxer + 3 pares · solo efectivo</span>
+        </div>
+      )}
+      {recuperada && hayCarrito && (
         <p className="alerta no-print" role="status" style={{ margin: "0 0 12px", fontSize: 15 }}>
           Se recuperó la venta que estaba cargada en esta PC. <button type="button" className="chico" onClick={() => { if (confirm("¿Borrar todo lo cargado y empezar de cero?")) empezarDeCero(); }}>Empezar de cero</button>
         </p>
@@ -638,8 +689,22 @@ export default function VentaPage() {
       {avisoOrigen && lineas.some((l) => l.origen !== origenesDe(sucursal, origenFijo)[0]) && <p className="alerta no-print" role="status" style={{ margin: "0 0 12px", fontSize: 15, background: "#fff3c4", color: "#000", border: "1px solid #e0b100" }}>{avisoOrigen}</p>}
 
       <div className="tarjeta no-print">
+        {packs > 0 && (
+          <div className="vuelto" style={{ marginBottom: lineas.length ? 12 : 0 }}>
+            <div className="fila" style={{ justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+              <span style={{ fontSize: 17 }}><strong>🎁 {PACK.nombre}</strong><br /><span className="aviso">Meté en la bolsita: 1 remera oversize lisa, 1 bóxer y 3 pares de soquetes · solo se cambia la remera</span></span>
+              <span className="fila" style={{ gap: 6, whiteSpace: "nowrap" }}>
+                <button className="chico" onClick={() => ponerPacks(packs - 1)} disabled={packs <= 1} aria-label="Un pack menos">−</button>
+                <span className="cantidad">{packs}</span>
+                <button className="chico" onClick={agregarPack} aria-label="Un pack más">+</button>
+                <strong style={{ fontSize: 18, marginLeft: 8 }}>{pesos(packs * PACK.precio)}</strong>
+                <button className="chico" onClick={() => ponerPacks(0)}>Quitar</button>
+              </span>
+            </div>
+          </div>
+        )}
         {lineas.length === 0 ? (
-          <p className="aviso">Escaneá una prenda para empezar. Solo se pueden vender prendas que están en {origenesDe(sucursal, origenFijo).map(nombreSucursal).join(" o ")}.</p>
+          packs > 0 ? null : <p className="aviso">Escaneá una prenda para empezar. Solo se pueden vender prendas que están en {origenesDe(sucursal, origenFijo).map(nombreSucursal).join(" o ")}.</p>
         ) : (
           <div style={{ overflowX: "auto" }}>
           <table className="carrito">
@@ -707,10 +772,12 @@ export default function VentaPage() {
           </table>
           </div>
         )}
-        <div className="fila" style={{ justifyContent: "space-between", marginTop: 16 }}>
-          <span className="aviso" style={{ fontSize: 16 }}>{cantidadTotal} {cantidadTotal === 1 ? "prenda" : "prendas"}{unidadesRegalo > 0 ? ` (+ ${unidadesRegalo} de cortesía empresarial)` : ""} · total a precio de lista</span>
-          <span className={descuento > 0 ? "aviso" : "total-venta"} style={descuento > 0 ? { fontSize: 18, textDecoration: "line-through" } : undefined}>{pesos(subtotal)}</span>
-        </div>
+        {(lineas.length > 0 || !packs) && (
+          <div className="fila" style={{ justifyContent: "space-between", marginTop: 16 }}>
+            <span className="aviso" style={{ fontSize: 16 }}>{cantidadTotal} {cantidadTotal === 1 ? "prenda" : "prendas"}{unidadesRegalo > 0 ? ` (+ ${unidadesRegalo} de cortesía empresarial)` : ""} · total a precio de lista{packs ? ` (sin el ${PACK.nombre})` : ""}</span>
+            <span className={descuento > 0 ? "aviso" : "total-venta"} style={descuento > 0 ? { fontSize: 18, textDecoration: "line-through" } : undefined}>{pesos(subtotal)}</span>
+          </div>
+        )}
         {descuento > 0 && (
           <div className="vuelto" style={{ marginTop: 8 }}>
             <div className="fila" style={{ justifyContent: "space-between" }}>
@@ -753,7 +820,7 @@ export default function VentaPage() {
         {usados.length > 0 && lineas.length > 0 && (
           <p style={{ margin: "8px 0 0", fontSize: 18 }}>{restoLista === 0 ? <strong>Queda todo cubierto.</strong> : <>Falta pagar <strong>{pesos(restoLista)}</strong> a precio de lista.</>}</p>
         )}
-        {!cliente && (codigoGift === null ? (
+        {!cliente && !packs && (codigoGift === null ? (
           <button type="button" className="chico" style={{ marginTop: 12 }} onClick={() => setCodigoGift("")}>🎁 {notas.length ? "Agregar otra gift card" : "Pagar con gift card"}</button>
         ) : (
           <form className="fila" style={{ gap: 6, marginTop: 12, flexWrap: "wrap" }} onSubmit={(e) => {
@@ -768,7 +835,7 @@ export default function VentaPage() {
           </form>
         ))}
 
-        {sucursal === DEPOSITO && mayoristas.length > 0 && (
+        {sucursal === DEPOSITO && mayoristas.length > 0 && !packs && (
           <div className="tarjeta" style={{ margin: "16px 0 0", display: "grid", gap: 8 }}>
             <strong>Venta por teléfono a cuenta (cliente mayorista)</strong>
             <select value={clienteCuenta ?? ""} onChange={(e) => { const v = e.target.value ? Number(e.target.value) : null; setClienteCuenta(v); setAutorizoCuenta(""); setMedioSel(null); setMixto(false); setRecibido(""); if (v) { setNotas([]); setCodigoGift(null); } }}>
@@ -791,19 +858,19 @@ export default function VentaPage() {
           </div>
         )}
 
-        {lineas.length > 0 && !mixto && restoLista > 0 && (
+        {hayCarrito && !mixto && (restoLista > 0 || packs > 0) && (
           <>
             <p className="rotulo" style={{ margin: "16px 0 8px" }}>{cliente ? "¿Qué medio acordaron?" : "¿Cómo paga?"}</p>
             <div className="medios">
-              {mediosVenta.filter((m) => !cliente || m.id === "efectivo" || m.id === "transferencia").map((m) => (
+              {mediosVenta.filter((m) => (packs ? m.id === "efectivo" : !cliente || m.id === "efectivo" || m.id === "transferencia")).map((m) => (
                 <button key={m.id} className={`medio ${m.id === medioSel ? "elegido" : ""}`} onClick={() => { setMedioSel(m.id); setRecibido(""); }} aria-pressed={m.id === medioSel}>
                   <span className="medio-nombre">{m.nombre}</span>
-                  <span className="medio-monto">{pesos(precioMedio(restoLista, m.ajustePct))}</span>
-                  <span className="medio-pct">{etiquetaPct(m.ajustePct)}</span>
+                  <span className="medio-monto">{pesos((restoLista > 0 ? precioMedio(restoLista, m.ajustePct) : 0) + packs * PACK.precio)}</span>
+                  <span className="medio-pct">{packs ? "el pack es solo en efectivo" : etiquetaPct(m.ajustePct)}</span>
                 </button>
               ))}
             </div>
-            {!cliente && (
+            {!cliente && !packs && (
               <button className="chico" style={{ marginTop: 8 }} onClick={() => { setMixto(true); setMedioSel(null); setRecibido(""); setPago1("efectivo"); setPago2("transferencia"); setEntrega1(""); }}>
                 Pagar con más de un medio
               </button>
@@ -955,7 +1022,7 @@ export default function VentaPage() {
         )}
         {aviso && <p className="alerta mala" style={{ margin: "0 0 8px", fontSize: 16 }}>{aviso}</p>}
         <button className="principal boton-cobrar" onClick={cobrar}
-          disabled={lineas.length === 0 || !calc || !calc.ok || cobrando}>
+          disabled={!hayCarrito || !calc || !calc.ok || cobrando}>
           {cobrando ? "Registrando…" : textoCobrar}
         </button>
         </>)}

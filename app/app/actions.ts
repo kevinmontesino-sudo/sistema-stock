@@ -235,6 +235,7 @@ export async function cobrarVenta(
   vendedorId?: number | null,
   cuenta?: { clienteId: number; medio: string; autorizo?: string } | null,
   compartidoId?: number | null,
+  packs?: number,
 ) {
   return seguro("vender", async (u) => {
     // Venta A CUENTA de un cliente mayorista (solo Deposito): hace falta el permiso de cuentas; el servidor controla el local, el cliente, el medio y el limite.
@@ -259,6 +260,7 @@ export async function cobrarVenta(
       Number.isInteger(vendedorId) && (vendedorId as number) > 0 ? (vendedorId as number) : null,
       cuenta ? { clienteId: ent(cuenta.clienteId), medio: txt(cuenta.medio), autorizo: txt(cuenta.autorizo).slice(0, 80) } : null,
       Number.isInteger(compartidoId) && (compartidoId as number) > 0 ? (compartidoId as number) : null,
+      Number.isInteger(packs) && (packs as number) > 0 ? (packs as number) : 0,
     );
     const { nueva: _nueva, ...datos } = venta;
     void _nueva;

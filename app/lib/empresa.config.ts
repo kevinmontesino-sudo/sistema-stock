@@ -39,6 +39,14 @@ export const empresa = {
   // CURVA PLUS: descuento mayorista que SOLO se aplica en la caja de Deposito, despues de pickear todo. Reemplaza a la promo del dia
   // (no se suman) y sobre el precio que queda se aplican los medios de pago como siempre (efectivo -20%, tarjeta +20%).
   curvaPlus: { nombre: "Curva Plus", pct: 25 },
+  // PACK REGALO (pedido de Cesar, 12/2026): 1 remera + 1 boxer + 3 pares de soquetes, SOLO efectivo, y solo la remera tiene cambio.
+  // lista = precio de lista del pack: con el descuento de efectivo (-20%) da justo `precio`. Las medias se venden por docena:
+  // cuando no quedan porciones de 3 pares, la venta abre sola una docena (sale 1 docena y entran 4 porciones).
+  packRegalo: {
+    nombre: "Pack Regalo", precio: 20_000, lista: 25_000,
+    remera: "REM000195", boxer: "BOX000010", docena: "MED000001", porcion: "MED900001", porcionesPorDocena: 4,
+    locales: ["zelarrayan", "white", "sanlorenzo"] as string[],
+  },
   // Montos de las gift cards que se venden en la caja.
   giftCards: [50_000, 100_000, 150_000] as number[],
   // Comisiones de los vendedores: % de lo vendido en la semana (domingo a sabado, cierra el sabado). El que mas vendio de su sucursal en la semana cobra pctGanador EN LUGAR de pct (no se suman).

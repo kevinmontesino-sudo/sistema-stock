@@ -1320,6 +1320,54 @@ try {
     process.env.PASE_SEPARAR_SECRET = antes ?? "";
   });
 
+  await paso("Pack Regalo", async () => {
+    const P = empresa.packRegalo;
+    const hay = async () => Promise.all([P.remera, P.boxer, P.docena, P.porcion].map((k) => stockDe(k, LOCAL)));
+    const efectivo = [{ medioId: "efectivo", monto: null }];
+    const vp = (items: { sku: string; cant: number }[], pagos: { medioId: string; monto: number | null }[], packs: number, suc = LOCAL) =>
+      repo.registrarVenta(suc, items, pagos, undefined, undefined, undefined, [], null, null, null, null, packs);
+    const [r0, b0, d0, p0] = await hay();
+    const v1 = await vp([], efectivo, 1);
+    ventas.push({ nombre: "Pack solo", v: v1 });
+    igual("Pack: total 20.000 en efectivo", [v1.total, v1.subtotal, v1.pagos.map((x) => [x.medioId, x.monto])], [20000, 25000, [["efectivo", 20000]]]);
+    const abre = p0 >= 1 ? 0 : 1;
+    igual("Pack: baja remera, boxer y abre la docena si no hay porciones", await hay(), [r0 - 1, b0 - 1, d0 - abre, p0 + abre * 4 - 1]);
+    const [, , d1, p1] = await hay();
+    await vp([], efectivo, p1);
+    igual("Pack: usa las porciones sueltas sin abrir otra docena", (await hay()).slice(2), [d1, 0]);
+    await vp([], efectivo, 2);
+    igual("Pack: sin porciones abre una sola docena", (await hay()).slice(2), [d1 - 1, 2]);
+    // Con otra prenda en la misma venta: lo demas conserva su descuento de efectivo.
+    const antesMix = await stockDe(P.remera, LOCAL);
+    const mix = await vp([{ sku: P.remera, cant: 1 }], efectivo, 1);
+    const sola = await vp([{ sku: P.remera, cant: 1 }], efectivo, 0);
+    igual("Pack + prenda suelta: 20.000 + la prenda como siempre", mix.total, 20000 + sola.total);
+    igual("Pack + la misma remera suelta: bajan las dos", await stockDe(P.remera, LOCAL), antesMix - 3);
+    await debeFallar("Pack: no se paga con tarjeta", () => vp([], [{ medioId: "tarjeta", monto: null }], 1), /SOLO en efectivo/);
+    await debeFallar("Pack: no se paga con transferencia", () => vp([], [{ medioId: "transferencia", monto: null }], 1), /SOLO en efectivo/);
+    await debeFallar("Pack: no se divide el pago", () => vp([], [{ medioId: "efectivo", monto: 10000 }, { medioId: "transferencia", monto: null }], 1), /SOLO en efectivo/);
+    await debeFallar("Pack: no se vende en Deposito", () => vp([], efectivo, 1, "deposito"), /solo en los locales/);
+    await debeFallar("Pack: los soquetes x3 no se venden sueltos", () => vp([{ sku: P.porcion, cant: 1 }], efectivo, 0), /solo para el/);
+    await debeFallar("Pack: sin stock no deja", () => vp([], efectivo, 50), /alcanz/);
+    // Cambio: solo la remera.
+    const dev = await repo.ventaParaDevolucion(v1.codigo);
+    igual("Pack: solo la remera tiene cambio", dev.items.map((i) => [i.sku, i.sinCambio]), [[P.remera, false], [P.boxer, true], [P.porcion, true]]);
+    await debeFallar("Pack: el boxer no se cambia", () => repo.emitirNota(LOCAL, v1.codigo, [{ itemId: dev.items[1].id, cant: 1, falladas: 0 }]), /SIN CAMBIO/);
+    const nota = await repo.emitirNota(LOCAL, v1.codigo, [{ itemId: dev.items[0].id, cant: 1, falladas: 0 }]);
+    const lista = (await repo.productoPorSku(P.remera))!.precio;
+    const cambioRemera = await vp([{ sku: P.remera, cant: 1 }], [{ medioId: `nota:${nota.codigo}`, monto: Math.round(lista * 0.8) }, { medioId: "efectivo", monto: null }], 0);
+    igual("Pack: cambiar la remera por otra no cuesta nada", cambioRemera.total - Math.round(lista * 0.8), 0);
+    // Anular devuelve las tres cosas (la docena queda abierta).
+    const antes = await hay();
+    const v2 = await vp([], efectivo, 1);
+    const medio = await hay();
+    await repo.anularVenta(v2.codigo, "prueba del pack", { soloSucursal: null, admin: true });
+    const luego = await hay();
+    igual("Pack: anular devuelve remera, boxer y porcion", [luego[0], luego[1], luego[3]], [antes[0], antes[1], medio[3] + 1]);
+    const t = await repo.ticketPorCodigo(v1.codigo);
+    igual("Pack: el ticket reimpreso cierra", [t.total, t.subtotal, t.items.length], [20000, 25000, 3]);
+  });
+
   await paso("Controles de toda la base", async () => {
     const q = async (sql: string) => (await pool.query<{ n: number }>(sql)).rows[0].n;
     igual("Toda venta: pagos = total", await q(`select count(*)::int as n from ventas v

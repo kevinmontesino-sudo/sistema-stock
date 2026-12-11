@@ -8,6 +8,7 @@ import { auditar } from "./seguridad/auditoria";
 import { registrarCambio } from "./precios";
 import { anotarAnulacion, anotarVentaACuenta, cobrosCuentasDelDia, prepararVentaACuenta } from "./cuentas";
 import { cobrosGiftCards } from "./giftcards";
+import { docenasAAbrir, esDelPackSolo, esItemPack, FACTOR_PACK, MAX_PACKS, MOTIVO_DOCENA, PACK, PREFIJO_PACK, repartirPack, sumarPacks } from "./pack";
 import {
   capitalizar, nombreSucursal, normalizar, tipoDesdeNombre, totalReparto,
   calcularPagos, precioEn, mediosDelCarrito, NO_ANULADA, precioDeMedio, DIAS_DEVOLUCION, DIAS_DEVOLUCION_REGALO, enPlazoDeCambio, nombreVale, ES_CODIGO_VENTA, type MedioPago, type NotaCredito, type VentaDevolvible, type VentaListada, type PagoEntrada, type Producto, type Reparto, type Tipo, type Traslado,
@@ -729,13 +730,21 @@ export async function vendedorActualizar(id: number, datos: { nombre: string; su
 // venta; salen en el ticket como REGALO). Tiene que haber al menos una prenda paga: no se puede regalar todo.
 export async function registrarVenta(sucursal: string, itemsPedidos: { sku: string; cant: number; origen?: string; faltante?: Faltante | null; promoManualId?: number | null }[], pagos: PagoEntrada[], clave?: string, especialPedido?: Especial, totalEsperado?: number,
   regalosPedidos: { sku: string; cant: number; origen?: string }[] = [], permitidos?: string[] | null, vendedorId?: number | null,
-  cuenta?: { clienteId: number; medio: string; autorizo?: string } | null, compartidoId?: number | null) {
+  cuenta?: { clienteId: number; medio: string; autorizo?: string } | null, compartidoId?: number | null, packs = 0) {
   if (!esSucursal(sucursal)) falla("Sucursal inexistente");
+  // Pack Regalo: precio fijo, solo en efectivo, sin promos ni descuentos, y sale del stock del local.
+  const origenPack = permitidos?.[0] || sucursal;
+  if (packs) {
+    if (!Number.isInteger(packs) || packs < 0 || packs > MAX_PACKS) falla("Cantidad de packs inválida");
+    if (!PACK.locales.includes(origenPack) || !origenOk(sucursal, origenPack, permitidos)) falla(`El ${PACK.nombre} se vende solo en los locales`);
+    if (cuenta || pagos.length !== 1 || pagos[0].medioId !== "efectivo" || pagos[0].monto !== null) falla(`El ${PACK.nombre} se paga SOLO en efectivo (toda la compra). Si quiere pagar lo demás de otra forma, hacé dos ventas.`);
+  }
+  if ([...itemsPedidos, ...regalosPedidos].some((i) => esDelPackSolo(i.sku))) falla(`Los soquetes sueltos x3 son solo para el ${PACK.nombre}`);
   // Venta A CUENTA de un cliente mayorista (solo Deposito): el medio se acuerda al vender y el precio sale con ese medio; no entra plata a la caja
   // (queda como deuda del cliente en valor de lista). No se mezcla con notas de credito ni con pagos en partes.
   if (cuenta) pagos = [{ medioId: cuenta.medio, monto: null }];
   const especial = especialPedido ? validarEspecial(especialPedido, sucursal) : null;
-  if (itemsPedidos.length === 0) falla("No hay prendas en la venta");
+  if (itemsPedidos.length === 0 && !packs) falla("No hay prendas en la venta");
   for (const i of itemsPedidos) {
     if (!Number.isInteger(i.cant) || i.cant < 1) falla("Cantidad inválida");
     if (!origenOk(sucursal, i.origen || permitidos?.[0] || sucursal, permitidos)) falla("Esta cuenta no puede vender con el stock de otra sucursal");
@@ -768,6 +777,13 @@ export async function registrarVenta(sucursal: string, itemsPedidos: { sku: stri
     if (otro && cuenta) falla("Las ventas a cuenta no comparten comisión: comisiona el vendedor del cliente.");
     const cli = cuenta ? await prepararVentaACuenta(c, sucursal, cuenta.clienteId, cuenta.medio) : null;
     const mr = await c.query<MedioPago>('select id, nombre, ajuste_pct::float8 as "ajustePct" from medios_pago where activo');
+    const pctEfectivo = mr.rows.find((m) => m.id === "efectivo")?.ajustePct ?? 0;
+    if (packs) {
+      if (Math.round(PACK.lista * (1 + pctEfectivo / 100)) !== PACK.precio) falla(`Cambió el descuento de efectivo: hay que revisar el precio del ${PACK.nombre}. Avisá a la oficina.`);
+      // Se bloquea todo lo que puede tocar esta venta, siempre en el mismo orden, antes de descontar nada.
+      const skus = [...new Set([...items.map((i) => i.sku), PACK.remera, PACK.boxer, PACK.docena, PACK.porcion])];
+      await c.query("select 1 from stock where sku = any($1) order by sku, sucursal_id for update", [skus]);
+    }
     const prods: Producto[] = [];
     for (const i of items) {
       const p = await productoPorSku(i.sku, c);
@@ -846,13 +862,17 @@ export async function registrarVenta(sucursal: string, itemsPedidos: { sku: stri
       medios.push({ id: `nota:${cod}`, nombre: `${nombreVale(cod)} ${cod}`, ajustePct: nota.ajustePct });
       pagosOk.push({ medioId: `nota:${cod}`, monto: p.monto });
     }
-    const calc = calcularPagos(neto, medios, pagosOk);
-    if (!calc.ok) return falla(calc.motivo);
+    // Con packs, lo demas se calcula como siempre y los packs se suman aparte a precio fijo (si solo hay packs no hay nada que calcular).
+    const resto = items.length ? calcularPagos(neto, medios, pagosOk) : { ok: true as const, pagos: [], total: 0 };
+    if (!resto.ok) return falla(resto.motivo);
+    const conPacks = sumarPacks(resto.pagos, packs, pctEfectivo);
+    const calc = { pagos: conPacks, total: conPacks.reduce((t, p) => t + p.monto, 0) };
+    const subtotalVenta = subtotal + packs * PACK.lista, netoVenta = neto + packs * PACK.lista;
     // Control de seguridad: las cuentas tienen que cerrar siempre. Si algo no cierra, la venta no se registra.
     const sumaMontos = calc.pagos.reduce((t, p) => t + p.monto, 0);
     const sumaLista = calc.pagos.reduce((t, p) => t + p.valorLista, 0);
-    if (sumaMontos !== calc.total || Math.abs(sumaLista - neto) > 1 || calc.pagos.some((p) => p.monto < 0) || descuento < 0 || neto < 0) {
-      console.error("[venta] las cuentas no cierran", { subtotal, descuento, total: calc.total, sumaMontos, sumaLista, pagos: calc.pagos });
+    if (sumaMontos !== calc.total || Math.abs(sumaLista - netoVenta) > 1 || calc.pagos.some((p) => p.monto < 0) || descuento < 0 || neto < 0) {
+      console.error("[venta] las cuentas no cierran", { subtotal: subtotalVenta, descuento, total: calc.total, sumaMontos, sumaLista, pagos: calc.pagos });
       return falla("Las cuentas de la venta no cierran. No se registró nada: avisá a quien administra el sistema.");
     }
     const total = calc.total;
@@ -864,7 +884,7 @@ export async function registrarVenta(sucursal: string, itemsPedidos: { sku: stri
       `insert into ventas (sucursal_id, subtotal_lista, medio_pago_id, ajuste_medio_pago, ajuste_pct_usado, total, clave, usuario_id,
          descuento_promo, promo_id, promo_nombre, especial_pct, especial_motivo, especial_autorizo, vendedor_id, vendedor_nombre, vendedor_sucursal_id, cliente_mayorista_id, medio_acordado)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) returning id, codigo, creado_en`,
-      [sucursal, subtotal, cli ? "a_cuenta" : unico ? (unico.medioId.startsWith("nota:") ? "nota_credito" : unico.medioId) : null, total - neto, unico?.pct ?? null, total, clave ?? null, usuarioEnCurso()?.id ?? null,
+      [sucursal, subtotalVenta, cli ? "a_cuenta" : unico ? (unico.medioId.startsWith("nota:") ? "nota_credito" : unico.medioId) : null, total - netoVenta, unico?.pct ?? null, total, clave ?? null, usuarioEnCurso()?.id ?? null,
         descuento, auto.promo?.id ?? null, promoNombre, especial?.pct ?? null, especial?.motivo ?? null, especial?.autorizo ?? null,
         vend?.id ?? null, vend?.nombre ?? null, vend?.sucursalId ?? null, cli?.id ?? null, cli ? cuenta!.medio : null],
     );
@@ -901,6 +921,34 @@ export async function registrarVenta(sucursal: string, itemsPedidos: { sku: stri
       await sumarStock(c, p.sku, items[idx].origen, -cant);
       await mov(c, p.sku, cant, items[idx].origen, null, "venta", { ventaId, ...(items[idx].origen !== sucursal ? { motivo: `Vendido desde ${nombreSucursal(sucursal)} con stock de ${nombreSucursal(items[idx].origen)}` } : {}) });
     }
+    // Pack Regalo: tres renglones (remera, boxer, soquetes) que juntos valen el precio de lista del pack. Solo la remera tiene cambio.
+    const itemsPack: { sku: string; nombre: string; precio: number; cant: number; sinCambio: boolean }[] = [];
+    if (packs) {
+      const parte = async (sku: string) => (await productoPorSku(sku, c)) ?? falla(`El ${PACK.nombre} no está configurado (falta ${sku}). Avisá a la oficina.`);
+      const remera = precioEn(await parte(PACK.remera), origenPack), boxer = precioEn(await parte(PACK.boxer), origenPack);
+      const porcion = await parte(PACK.porcion), docena = await parte(PACK.docena);
+      const partes = repartirPack(remera.precio, boxer.precio) ?? falla(`Los precios del ${PACK.nombre} no cierran. Avisá a la oficina.`);
+      // Si no alcanzan las porciones sueltas, se abren docenas: sale la docena y entran las porciones.
+      const abrir = docenasAAbrir(packs, await stockActual(c, porcion.sku, origenPack));
+      if (abrir) {
+        if ((await stockActual(c, docena.sku, origenPack)) < abrir) falla(`No alcanzan las medias en ${nombreSucursal(origenPack)} para armar el ${PACK.nombre}`);
+        await sumarStock(c, docena.sku, origenPack, -abrir);
+        await mov(c, docena.sku, abrir, origenPack, null, "ajuste", { ventaId, motivo: MOTIVO_DOCENA });
+        await sumarStock(c, porcion.sku, origenPack, abrir * PACK.porcionesPorDocena);
+        await mov(c, porcion.sku, abrir * PACK.porcionesPorDocena, null, origenPack, "ajuste", { ventaId, motivo: MOTIVO_DOCENA });
+      }
+      for (const [prod, precio, sinCambioPack] of [[remera, partes.remera, false], [boxer, partes.boxer, true], [porcion, partes.medias, true]] as const) {
+        const hay = await stockActual(c, prod.sku, origenPack);
+        if (hay < packs) falla(`Para el ${PACK.nombre} no alcanza ${prod.nombre} en ${nombreSucursal(origenPack)} (quedan ${Math.max(0, hay)})`);
+        const nombre = PREFIJO_PACK + prod.nombre;
+        await c.query(
+          "insert into venta_items (venta_id, sku, nombre, precio_lista, cantidad, sin_cambio, stock_de) values ($1, $2, $3, $4, $5, $6, $7)",
+          [ventaId, prod.sku, nombre, precio, packs, sinCambioPack, origenPack === sucursal ? null : origenPack]);
+        await sumarStock(c, prod.sku, origenPack, -packs);
+        await mov(c, prod.sku, packs, origenPack, null, "venta", { ventaId });
+        itemsPack.push({ sku: prod.sku, nombre, precio, cant: packs, sinCambio: sinCambioPack });
+      }
+    }
     // Regalos de la empresa con esta compra: salen del stock sin cobrar (despues de lo vendido, asi el stock alcanza para las dos cosas).
     const regalosTicket: { sku: string; nombre: string; cant: number }[] = [];
     for (const g of regalos) {
@@ -923,13 +971,14 @@ export async function registrarVenta(sucursal: string, itemsPedidos: { sku: stri
       nueva: true,
       codigo: v.rows[0].codigo,
       fecha: v.rows[0].creado_en.toISOString(),
-      subtotal,
+      subtotal: subtotalVenta,
       promo: promoNombre && descuento > 0 ? { nombre: promoNombre, monto: descuento } : undefined,
-      ajuste: total - neto,
+      ajuste: total - netoVenta,
       total,
       pagos: calc.pagos,
       cuenta: cuentaTicket,
-      items: prods.map((p, i) => ({ sku: p.sku, nombre: p.nombre, precio: p.precio, cant: items[i].cant, sinCambio: sinCambio[i] || undefined })),
+      items: [...prods.map((p, i) => ({ sku: p.sku, nombre: p.nombre, precio: p.precio, cant: items[i].cant, sinCambio: sinCambio[i] || undefined })),
+        ...itemsPack.map((i) => ({ ...i, sinCambio: i.sinCambio || undefined }))],
       regalos: regalosTicket.length ? regalosTicket : undefined,
     };
   });
@@ -1213,7 +1262,13 @@ export async function notaPorCodigo(codigo: string) {
 
 // Con que se pago una venta, en proporcion: la nota de una prenda vale lo que se pago por ella. El descuento de la promo
 // (y el ajuste del medio de pago) se reparte entre todas las prendas de la compra: devolver una prenda de un 3x2 no da su precio entero.
-const factorDeVenta = (v: { total: number; subtotal_lista: number }) => (v.subtotal_lista > 0 ? v.total / v.subtotal_lista : 1);
+// Cuanto se pago por cada peso de lista. Los renglones de un Pack Regalo tienen su propio factor; los demas, el del resto de la compra.
+function factoresDeVenta(v: { total: number; subtotal_lista: number }, items: { nombre: string; precio: number; cant: number }[]) {
+  const listaPack = items.filter((i) => esItemPack(i.nombre)).reduce((s, i) => s + i.precio * i.cant, 0);
+  const lista = v.subtotal_lista - listaPack;
+  const resto = lista > 0 ? (v.total - Math.round(listaPack * FACTOR_PACK)) / lista : 1;
+  return (nombre: string) => (esItemPack(nombre) ? FACTOR_PACK : resto);
+}
 // Solo el ajuste del medio de pago (total sobre el precio despues de la promo).
 const ajusteMedio = (v: { total: number; subtotal_lista: number; descuento_promo: number }) => {
   const base = v.subtotal_lista - v.descuento_promo;
@@ -1262,7 +1317,6 @@ export async function ventaParaDevolucion(codigo: string, soloSucursal: string |
   if (!enPlazoDeCambio(venta.creado_en, dias)) {
     return falla(`Esa compra es del ${venta.creado_en.toLocaleDateString("es-AR")}: pasaron más de ${dias} días y ya no se acepta la devolución`);
   }
-  const f = factorDeVenta(venta);
   const it = await pool.query<{ id: number; sku: string; nombre: string; precio: number; vendidas: number; devueltas: number; sinCambio: boolean }>(
     `select vi.id::int as id, vi.sku, vi.nombre, vi.precio_lista as precio, vi.cantidad as vendidas, vi.sin_cambio as "sinCambio",
        coalesce((select sum(ni.cantidad) from nota_credito_items ni where ni.venta_item_id = vi.id), 0)::int as devueltas
@@ -1270,7 +1324,8 @@ export async function ventaParaDevolucion(codigo: string, soloSucursal: string |
   );
   return {
     codigo: venta.codigo, fecha: venta.creado_en.toISOString(), sucursal: venta.sucursal_id, total: venta.total,
-    items: it.rows.map((x) => ({ ...x, valor: Math.round(x.precio * f) })),
+    items: (() => { const f = factoresDeVenta(venta, it.rows.map((x) => ({ nombre: x.nombre, precio: x.precio, cant: x.vendidas })));
+      return it.rows.map((x) => ({ ...x, valor: Math.round(x.precio * f(x.nombre)) })); })(),
   };
 }
 
@@ -1360,12 +1415,12 @@ export async function emitirNota(sucursal: string, ventaCodigo: string, items: {
     // Un local solo devuelve compras de su propio local: si no, se podria "crear" stock y vales con ventas ajenas.
     if (soloSucursal && v.rows[0].sucursal_id !== soloSucursal) return falla(`Esa compra se hizo en ${nombreSucursal(v.rows[0].sucursal_id)}: la devolución se hace en ese local.`);
     if (!enPlazoDeCambio(v.rows[0].creado_en, v.rows[0].regalo ? DIAS_DEVOLUCION_REGALO : DIAS_DEVOLUCION)) return falla(`Pasaron más de ${DIAS_DEVOLUCION} días desde la compra (más de ${DIAS_DEVOLUCION_REGALO} si era un ticket de regalo): ya no se acepta la devolución`);
-    const f = factorDeVenta(v.rows[0]);
     const vi = await c.query<{ id: number; sku: string; nombre: string; precio: number; vendidas: number; devueltas: number; sin_cambio: boolean; stock_de: string | null }>(
       `select vi.id::int as id, vi.sku, vi.nombre, vi.precio_lista as precio, vi.cantidad as vendidas, vi.sin_cambio, vi.stock_de,
          coalesce((select sum(ni.cantidad) from nota_credito_items ni where ni.venta_item_id = vi.id), 0)::int as devueltas
        from venta_items vi where vi.venta_id = $1`, [ventaId],
     );
+    const f = factoresDeVenta(v.rows[0], vi.rows.map((x) => ({ nombre: x.nombre, precio: x.precio, cant: x.vendidas })));
     const filas: { item: (typeof vi.rows)[number]; cant: number; falladas: number; monto: number }[] = [];
     for (const p of pedidos) {
       const item = vi.rows.find((x) => x.id === p.itemId);
@@ -1374,7 +1429,7 @@ export async function emitirNota(sucursal: string, ventaCodigo: string, items: {
       if (p.cant > item.vendidas - item.devueltas) {
         return falla(`De ${item.nombre} se vendieron ${item.vendidas} y ya se devolvieron ${item.devueltas}: solo se pueden devolver ${item.vendidas - item.devueltas}`);
       }
-      filas.push({ item, cant: p.cant, falladas: p.falladas, monto: Math.round(item.precio * p.cant * f) });
+      filas.push({ item, cant: p.cant, falladas: p.falladas, monto: Math.round(item.precio * p.cant * f(item.nombre)) });
     }
     const monto = filas.reduce((s, x) => s + x.monto, 0);
     if (monto <= 0) return falla("Esa devolución no tiene valor");
@@ -1383,7 +1438,8 @@ export async function emitirNota(sucursal: string, ventaCodigo: string, items: {
        values ($1, $2, $3, $3, $4, $5) returning id::int as id, codigo`,
       // El porcentaje de la nota es SOLO el del medio de pago (sin la promo): si no, al usarla en otra compra con promo,
       // el cliente aprovecharia la promo dos veces. Si la venta es anterior al cambio de lista, se convierte (ver ajusteDeNota).
-      [ventaId, sucursal, monto, ajusteDeNota(v.rows[0], v.rows[0].creado_en, corte), usuarioEnCurso()?.id ?? null],
+      // Si solo vuelve ropa de un pack, la nota lleva el porcentaje del pack (efectivo): asi alcanza justo para el cambio.
+      [ventaId, sucursal, monto, filas.every((x) => esItemPack(x.item.nombre)) ? Math.round((FACTOR_PACK - 1) * 100) : ajusteDeNota(v.rows[0], v.rows[0].creado_en, corte), usuarioEnCurso()?.id ?? null],
     );
     for (const x of filas) {
       await c.query(
