@@ -40,7 +40,8 @@ export async function buscar(texto: string) {
 
 export async function vender(sucursal: string, a: { monto: number; medioId: string; comprador?: string; clave?: string }) {
   if (!empresa.sucursales.some((s) => s.id === sucursal)) falla("Sucursal inexistente");
-  if (!empresa.giftCards.includes(a.monto)) falla(`Las gift cards son de ${empresa.giftCards.map((m) => `$${m.toLocaleString("es-AR")}`).join(", ")}.`);
+  if (!Number.isInteger(a.monto) || a.monto < 1) falla("Escribí el monto de la gift card, en pesos y sin centavos.");
+  if (a.monto > empresa.giftCardMaxima) falla(`El máximo de una gift card es $${empresa.giftCardMaxima.toLocaleString("es-AR")}. Revisá que no sobre un cero.`);
   const comprador = (a.comprador ?? "").trim().replace(/\s+/g, " ").slice(0, 80) || null;
   const clave = (a.clave ?? "").slice(0, 80) || null;
   // Doble clic o reintento: la misma clave devuelve la gift card ya creada, no cobra dos veces.

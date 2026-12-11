@@ -47,8 +47,9 @@ export const empresa = {
     remera: "REM000195", boxer: "BOX000010", docena: "MED000001", porcion: "MED900001", porcionesPorDocena: 4,
     locales: ["zelarrayan", "white", "sanlorenzo"] as string[],
   },
-  // Montos de las gift cards que se venden en la caja.
+  // Gift cards: se venden por cualquier monto. Estos son los botones rapidos; el maximo es para frenar un cero de mas.
   giftCards: [50_000, 100_000, 150_000] as number[],
+  giftCardMaxima: 1_000_000,
   // Comisiones de los vendedores: % de lo vendido en la semana (domingo a sabado, cierra el sabado). El que mas vendio de su sucursal en la semana cobra pctGanador EN LUGAR de pct (no se suman).
   comision: {
     pct: 1, pctGanador: 1.5,

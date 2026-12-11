@@ -619,7 +619,9 @@ try {
     const hoy = await cierre.hoyAR();
     const antes = await cierre.resumenDia(LOCAL, hoy);
     const medio = (r: typeof antes, id: string) => r.medios.find((m) => m.id === id)?.monto ?? 0;
-    await debeFallar("Gift: monto no permitido", () => gc.vender(LOCAL, { monto: 20_000, medioId: "efectivo" }), /Las gift cards son de/);
+    await debeFallar("Gift: monto en cero", () => gc.vender(LOCAL, { monto: 0, medioId: "efectivo" }), /Escribí el monto/);
+    await debeFallar("Gift: monto negativo", () => gc.vender(LOCAL, { monto: -5_000, medioId: "efectivo" }), /Escribí el monto/);
+    await debeFallar("Gift: un cero de mas", () => gc.vender(LOCAL, { monto: 10_000_000, medioId: "efectivo" }), /máximo/);
     await debeFallar("Gift: sin medio valido", () => gc.vender(LOCAL, { monto: 50_000, medioId: "nota_credito" }), /con qué paga/);
     const g1 = await gc.vender(LOCAL, { monto: 50_000, medioId: "efectivo", comprador: "ZZ Prueba Gift", clave: `zz-gift-${Date.now()}` });
     const g2 = await gc.vender(LOCAL, { monto: 50_000, medioId: "transferencia", comprador: "ZZ Prueba Gift" });
@@ -661,6 +663,8 @@ try {
     await gc.anular(d1.codigo, "prueba de anulacion", { soloSucursal: LOCAL, admin: false });
     const despuesAnular = await cierre.resumenDia(LOCAL, hoy);
     igual("Gift: anulada sale de la caja y queda sin saldo", [medio(antesAnular, "tarjeta") - medio(despuesAnular, "tarjeta"), (await gc.porCodigo(d1.codigo)).saldo], [100_000, 0]);
+    const libre = await gc.vender(LOCAL, { monto: 23_450, medioId: "efectivo", comprador: "ZZ Prueba Gift" });
+    igual("Gift: cualquier monto", [libre.monto, libre.saldo], [23_450, 23_450]);
     await debeFallar("Gift: no se anula dos veces", () => gc.anular(d1.codigo, "prueba de anulacion", { soloSucursal: LOCAL, admin: false }), /ya estaba anulada/);
     const subir = await pool.query("update notas_credito set saldo = saldo + 1 where codigo = $1", [g1.codigo]).then(() => "se pudo", (e: Error) => e.message);
     igual("Gift: la base no deja subir el saldo", /solo puede bajar/.test(subir), true);

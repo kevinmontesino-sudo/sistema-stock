@@ -94,6 +94,12 @@ export default function GiftCardPage() {
             </button>
           ))}
         </div>
+        <label className="campo" style={{ margin: 0 }}>
+          <span>O escribí otro monto</span>
+          <input inputMode="numeric" value={monto ? monto.toLocaleString("es-AR") : ""} placeholder="ej. 25.000" style={{ fontSize: 22, maxWidth: 220 }}
+            onChange={(e) => setMonto(Number(e.target.value.replace(/\D/g, "").slice(0, 9)) || null)} />
+        </label>
+        {monto !== null && monto > empresa.giftCardMaxima && <p className="error" style={{ margin: 0 }}>El máximo es {pesos(empresa.giftCardMaxima)}. Revisá que no sobre un cero.</p>}
         <strong style={{ fontSize: 18 }}>2. ¿Cómo la paga?</strong>
         <div className="medios">
           {medios.map((m) => (
@@ -107,7 +113,7 @@ export default function GiftCardPage() {
           <span>Nombre de quien la compra <span className="aviso">(sirve para encontrarla si la pierde)</span></span>
           <input value={comprador} maxLength={80} onChange={(e) => setComprador(e.target.value)} placeholder="ej. Laura Gómez" />
         </label>
-        <button className="principal boton-cobrar" disabled={!monto || !medio || guardando} onClick={vender}>
+        <button className="principal boton-cobrar" disabled={!monto || monto > empresa.giftCardMaxima || !medio || guardando} onClick={vender}>
           {guardando ? "Emitiendo…" : monto && medio ? `Cobrar ${pesos(monto)} en ${medio.nombre} y emitir` : "Elegí el monto y cómo paga"}
         </button>
       </div>
