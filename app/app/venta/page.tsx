@@ -11,7 +11,7 @@ import { compartirTicketPdf } from "@/lib/ticketPdf";
 import { usePuede, useSesion } from "@/components/SesionContext";
 import { aplicaManual, automaticas, descripcionPromo, descuentoEspecial, esManualNxm, manualesDe, mediosParaPromo, mejorPromoConManuales, precioConManual, promosParaMedios, sugerenciaPromo, textoMedios, textoPromo, TOPE_PCT, valeConMedios, type Promo } from "@/lib/promos";
 import { useAutoTicket, useDebounced, useSucursal, useEscaner } from "@/lib/hooks";
-import { esDelPackSolo, PACK, packsPosibles, sumarPacks } from "@/lib/pack";
+import { esDelPackSolo, MAX_PACKS, PACK, packsPosibles, sumarPacks } from "@/lib/pack";
 import {
   calcularPagos, precioEn, fmtMonto, mediosDelCarrito, ES_CODIGO_NOTA, ES_CODIGO_VENTA, aplicarVales, nombreVale, nombreSucursal, pctTexto, pesos, precioMedio, soloDigitos,
   type MedioPago, type NotaCredito, type PagoEntrada, type Producto,
@@ -69,6 +69,9 @@ export default function VentaPage() {
   const [packsEst, setPacksEst] = useState<{ suc: string; n: number }>({ suc: sucursal, n: 0 });
   const packs = packsEst.suc === sucursal ? packsEst.n : 0;
   const ponerPacks = useCallback((n: number) => setPacksEst({ suc: sucursal, n: Math.max(0, n) }), [sucursal]);
+  const [textoPacks, setTextoPacks] = useState<string | null>(null); // mientras se escribe la cantidad de packs
+  const packsPedidos = useRef(0);
+  const pedidoPacks = useRef(0);
   const [manual, setManual] = useState("");
   const [aviso, setAviso] = useState("");
   const [pregunta, setPregunta] = useState<Producto | null>(null); // prenda sin stock en el sistema: se pregunta si esta igual en el local
@@ -123,6 +126,7 @@ export default function VentaPage() {
   const claveCobro = useRef(crypto.randomUUID());
 
   useEffect(() => { lineasRef.current = lineas; }, [lineas]);
+  useEffect(() => { packsPedidos.current = packs; }, [packs]);
 
   // Vuelve a pedir el stock y el precio de las prendas cargadas (pudieron venderse o mandarse a otro local mientras se cargaba la venta).
   const refrescarStock = useCallback(async (items: Linea[]) => {
@@ -162,7 +166,7 @@ export default function VentaPage() {
   }, [borradorDe, sucursal, carrito, esRegalo, vendedorId, vendedor2Id, compartida, medioSel, mixto, pago1, pago2, entrega1, especialSel, clienteCuenta, packs]);
   function empezarDeCero() {
     setLineas(() => []);
-    ponerPacks(0);
+    quitarPacks();
     setRecuperada(false);
     setVendedorId(null); setVendedor2Id(null); setCompartida(false); setEsRegalo(false); setMedioSel(null); setMixto(false); setEntrega1(""); setEspecial(null); setClienteCuenta(null); setAviso("");
     claveCobro.current = crypto.randomUUID();
@@ -360,23 +364,34 @@ export default function VentaPage() {
   // Pack Regalo: se vende en los locales. Antes de agregarlo se mira que alcancen la remera, el boxer y las medias.
   const origenPack = origenesDe(sucursal, origenFijo)[0];
   const hayPack = PACK.locales.includes(origenPack);
-  async function agregarPack() {
+  // Deja `n` packs en la venta (se puede escribir la cantidad o usar + y −). Si no alcanza el stock, deja los que se pueden armar.
+  // Con toques o teclas seguidos solo vale el ultimo pedido (las respuestas viejas se descartan).
+  async function pedirPacks(n: number) {
+    const pedido = ++pedidoPacks.current;
+    packsPedidos.current = n;
     const r = await obtenerProductos([PACK.remera, PACK.boxer, PACK.porcion, PACK.docena]).catch(() => null);
-    if (!r?.ok) return setAviso("No se pudo consultar el stock del pack. Probá de nuevo.");
+    if (pedido !== pedidoPacks.current) return;
+    if (!r?.ok) { packsPedidos.current = packs; return setAviso("No se pudo consultar el stock del pack. Probá de nuevo."); }
     const hay = (sku: string) => r.productos.find((p) => p.sku === sku)?.stock[origenPack] ?? 0;
     // Lo que ya esta cargado suelto en esta venta no se puede usar dos veces.
     const suelto = (sku: string) => lineasRef.current.filter((l) => l.producto.sku === sku && l.origen === origenPack).reduce((s, l) => s + l.cant, 0);
     const h = { remera: hay(PACK.remera) - suelto(PACK.remera), boxer: hay(PACK.boxer) - suelto(PACK.boxer), porciones: hay(PACK.porcion), docenas: hay(PACK.docena) - suelto(PACK.docena) };
-    if (packsPosibles(h) <= packs) {
-      const falta = h.remera <= packs ? "la remera" : h.boxer <= packs ? "el bóxer" : "las medias";
-      return setAviso(`No se puede armar ${packs ? "otro" : "el"} ${PACK.nombre}: no alcanza ${falta} en ${nombreSucursal(origenPack)}.`);
-    }
-    setAviso("");
+    const posibles = Math.min(packsPosibles(h), MAX_PACKS);
+    const quedan = Math.min(n, posibles);
+    if (quedan < n) {
+      const falta = posibles === MAX_PACKS ? "" : h.remera <= posibles ? ": no alcanzan las remeras" : h.boxer <= posibles ? ": no alcanzan los bóxer" : ": no alcanzan las medias";
+      setAviso(posibles === 0 ? `No se puede armar el ${PACK.nombre}${falta} en ${nombreSucursal(origenPack)}.` : `En esta venta se pueden poner hasta ${posibles} packs${falta}.`);
+    } else setAviso("");
+    packsPedidos.current = quedan;
+    if (!quedan) return ponerPacks(0);
     setUltima(null);
-    ponerPacks(packs + 1);
+    ponerPacks(quedan);
     // Solo efectivo: se deja elegido y se limpia lo que no va con un pack.
     setMedioSel("efectivo"); setMixto(false); setEntrega1(""); setNotas([]); setCodigoGift(null); setClienteCuenta(null);
   }
+  // + y −: parten del ultimo pedido, asi varios toques rapidos suman todos.
+  const sumarPack = (delta: number) => pedirPacks(Math.max(1, Math.max(packsPedidos.current, 0) + delta));
+  function quitarPacks() { pedidoPacks.current++; packsPedidos.current = 0; setTextoPacks(null); ponerPacks(0); }
 
   // Con un pack en la venta no corren gift cards ni notas (se paga solo en efectivo).
   useEffect(() => {
@@ -554,7 +569,7 @@ export default function VentaPage() {
     if (autoTicket) setAImprimir(true);
     if (!esRegalo || comoImprimir === "ambos") { if (!cliente) setAviso(""); }
     setLineas(() => []);
-    ponerPacks(0);
+    quitarPacks();
     setEspecial(null);
     setFormEsp({ pct: "", motivo: "", autorizo: "" });
     setVerEsp(false);
@@ -661,7 +676,7 @@ export default function VentaPage() {
       </div>
       {hayPack && (
         <div className="no-print" style={{ margin: "0 0 12px" }}>
-          <button type="button" className="principal" style={{ fontSize: 16 }} onClick={agregarPack}>🎁 {PACK.nombre} · {pesos(PACK.precio)}</button>
+          <button type="button" className="principal" style={{ fontSize: 16 }} onClick={() => sumarPack(1)}>🎁 {PACK.nombre} · {pesos(PACK.precio)}</button>
           <span className="aviso" style={{ marginLeft: 8 }}>Remera + bóxer + 3 pares · solo efectivo</span>
         </div>
       )}
@@ -694,11 +709,15 @@ export default function VentaPage() {
             <div className="fila" style={{ justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
               <span style={{ fontSize: 17 }}><strong>🎁 {PACK.nombre}</strong><br /><span className="aviso">Meté en la bolsita: 1 remera oversize lisa, 1 bóxer y 3 pares de soquetes · solo se cambia la remera</span></span>
               <span className="fila" style={{ gap: 6, whiteSpace: "nowrap" }}>
-                <button className="chico" onClick={() => ponerPacks(packs - 1)} disabled={packs <= 1} aria-label="Un pack menos">−</button>
-                <span className="cantidad">{packs}</span>
-                <button className="chico" onClick={agregarPack} aria-label="Un pack más">+</button>
+                <span>Cantidad:</span>
+                <button className="chico" onClick={() => sumarPack(-1)} disabled={packs <= 1} aria-label="Un pack menos">−</button>
+                <input type="text" inputMode="numeric" aria-label="Cantidad de packs" value={textoPacks ?? String(packs)} style={{ width: 64, textAlign: "center", fontSize: 20, fontWeight: 700 }}
+                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => { const t = soloDigitos(e.target.value).slice(0, 2); setTextoPacks(t); const n = parseInt(t); if (n > 0) pedirPacks(n).then(() => setTextoPacks((x) => (x === t ? null : x))); }}
+                  onBlur={() => setTextoPacks(null)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
+                <button className="chico" onClick={() => sumarPack(1)} aria-label="Un pack más">+</button>
                 <strong style={{ fontSize: 18, marginLeft: 8 }}>{pesos(packs * PACK.precio)}</strong>
-                <button className="chico" onClick={() => ponerPacks(0)}>Quitar</button>
+                <button className="chico" onClick={quitarPacks}>Quitar</button>
               </span>
             </div>
           </div>
