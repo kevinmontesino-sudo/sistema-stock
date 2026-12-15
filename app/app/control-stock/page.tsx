@@ -9,7 +9,7 @@ import { anotarEtiquetas, confirmarSiRepite, enviarEtiquetas } from "@/lib/envia
 import { useAltoEtiqueta, useEscaner, useModoEtiquetas, useSucursal } from "@/lib/hooks";
 import { imprimir } from "@/lib/imprimir";
 import type { FilaControl } from "@/lib/control";
-import { fechaCorta, nombreSucursal, pesos } from "@/lib/util";
+import { fechaCorta, nombreSucursal, normalizar, pesos } from "@/lib/util";
 
 // Control de stock del local: pickear (suma 1) o escribir cuantas hay, ver la diferencia, corregir el stock y reetiquetar.
 type Ok = Extract<Awaited<ReturnType<typeof datosControl>>, { ok: true }>;
@@ -18,6 +18,16 @@ type Ver = "todas" | "sin_contar" | "diferencia" | "falta_imprimir" | "para_acti
 type Modo = "stock" | "precios";
 const ES_SKU = /^[a-z]{3}\d{6}$/i;
 const POR_PAGINA = 100;
+
+// Buscar sin contar: cada palabra tiene que estar en el nombre o en el codigo ("198" trae REM000198, "jean" trae los jeans).
+// "rem198" tambien sirve: se completa con ceros como el codigo real.
+function coincide(f: { sku: string; nombre: string }, consulta: string) {
+  const sku = f.sku.toLowerCase(), nombre = normalizar(f.nombre);
+  return normalizar(consulta).split(" ").every((p) => {
+    const m = /^([a-z]{3})(\d{1,6})$/.exec(p);
+    return sku.includes(p) || nombre.includes(p) || (m !== null && sku === m[1] + m[2].padStart(6, "0"));
+  });
+}
 const TANDA = 300;
 
 export default function ControlStockPagina() {
@@ -36,6 +46,7 @@ function ControlStock() {
   const [codigo, setCodigo] = useState("");
   const [ultima, setUltima] = useState<string | null>(null);
   const [categoria, setCategoria] = useState("");
+  const [buscar, setBuscar] = useState("");
   const [ver, setVer] = useState<Ver>("todas");
   const [modo, setModo] = useState<Modo>("stock");
   // El cartel de arriba entra directo a "Control por aumento".
@@ -65,7 +76,9 @@ function ControlStock() {
   const delModo = modo === "precios" ? conPrecioNuevo : filas;
   const categorias = [...new Map(delModo.map((f) => [f.tipo, f.categoria])).entries()];
   const deCategoria = delModo.filter((f) => !categoria || f.tipo === categoria);
-  const visibles = deCategoria.filter((f) => ver === "todas" || (ver === "sin_contar" && f.contado === null) || (ver === "diferencia" && !!f.diferencia)
+  const buscando = normalizar(buscar) !== "";
+  // Buscando se ve todo lo que coincide, sin importar la categoria ni el filtro de abajo: es para encontrar UNA prenda.
+  const visibles = buscando ? delModo.filter((f) => coincide(f, buscar)) : deCategoria.filter((f) => ver === "todas" || (ver === "sin_contar" && f.contado === null) || (ver === "diferencia" && !!f.diferencia)
     || (ver === "falta_imprimir" && f.precioNuevo) || (ver === "para_activar" && f.pendiente && !f.precioNuevo));
   const paginas = Math.max(1, Math.ceil(visibles.length / POR_PAGINA));
   const pag = Math.min(pagina, paginas - 1);
@@ -75,14 +88,14 @@ function ControlStock() {
   const listas = deCategoria.filter((f) => f.pendiente && !f.precioNuevo);
   const dias = Math.max(0, ...pendientes.map((f) => f.diasPendiente));
   const etiquetasFaltan = porEtiquetar.reduce((s, f) => s + f.faltanEtiquetas, 0);
-  const cambiarModo = (m: Modo) => { setModo(m); setVer("todas"); setCategoria(""); setPagina(0); setCuantas({}); setMsg(null); };
+  const cambiarModo = (m: Modo) => { setModo(m); setVer("todas"); setCategoria(""); setBuscar(""); setPagina(0); setCuantas({}); setMsg(null); };
 
   function enFila(fn: () => Promise<void>) { cola.current = cola.current.then(fn, fn); }
 
   function pickear(texto: string) {
     const sku = texto.trim().toUpperCase();
     setCodigo("");
-    if (!ES_SKU.test(sku)) return setMsg({ texto: `«${sku}» no es el código de una prenda.`, mala: true });
+    if (!ES_SKU.test(sku)) return setMsg({ texto: `«${sku}» no es el código de una prenda. Para buscar por nombre o número usá el cuadro «Buscar una prenda».`, mala: true });
     enFila(async () => {
       const r = await contarPrenda(sucursal, sku, { sumar: 1 });
       if (!r.ok) return setMsg({ texto: r.motivo, mala: true });
@@ -203,6 +216,13 @@ function ControlStock() {
           <input type="text" value={codigo} autoFocus autoComplete="off" onChange={(e) => setCodigo(e.target.value)} placeholder="Pickeá una prenda (o escribí su código)" style={{ flex: 1, minWidth: 200, fontSize: 18 }} />
           <button className="principal" type="submit">Contar</button>
         </form>
+        <strong style={{ marginBottom: -6 }}>🔍 Buscar una prenda <span className="aviso">· solo para encontrarla, no cuenta</span></strong>
+        <div className="fila" style={{ gap: 8 }}>
+          <input type="search" value={buscar} autoComplete="off" aria-label="Buscar una prenda" onChange={(e) => { setBuscar(e.target.value); setPagina(0); }}
+            placeholder="Nombre o número, ej. jean o 198" style={{ flex: 1, minWidth: 200, fontSize: 18 }} />
+          {buscando && <button onClick={() => { setBuscar(""); setPagina(0); }}>Borrar búsqueda</button>}
+        </div>
+        {buscando && alDia && <span className="aviso">{visibles.length === 0 ? "No hay ninguna prenda así" : `${visibles.length} prenda(s) con «${buscar.trim()}»`} (en todas las categorías). Buscar no cuenta nada: escribí cuántas hay en la lista, o tocá ✓ si hay las que dice el sistema.</span>}
         {msg && <p className={`alerta${msg.mala ? " mala" : ""}`} role="status" style={{ margin: 0, fontSize: 16 }}>{msg.texto}</p>}
 
         {modo === "precios" && alDia && conPrecioNuevo.length === 0 && <p className="alerta" style={{ margin: 0 }}>No hay precios nuevos para actualizar en este local.</p>}
@@ -233,7 +253,7 @@ function ControlStock() {
         )}
 
         <div className="tarjeta" style={{ overflowX: "auto" }}>
-          {!alDia ? <p className="aviso">Cargando…</p> : visibles.length === 0 ? <p className="aviso">No hay prendas con este filtro.</p> : (
+          {!alDia ? <p className="aviso">Cargando…</p> : visibles.length === 0 ? <p className="aviso">{buscando ? `No hay prendas con «${buscar.trim()}».` : "No hay prendas con este filtro."}</p> : (
             <table>
               <thead><tr><th></th><th>Prenda</th><th className="der">Sistema</th><th className="der">¿Cuántas tengo?</th><th className="der">Diferencia</th><th>Etiquetas a imprimir</th></tr></thead>
               <tbody>
