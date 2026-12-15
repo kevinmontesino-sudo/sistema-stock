@@ -191,7 +191,7 @@ function ControlStock() {
       <div className="no-print" style={{ display: "grid", gap: 12 }}>
         <div>
           <h1>Control de stock · {nombreSucursal(sucursal)}</h1>
-          <p className="aviso" style={{ marginTop: -8 }}>Pickeá cada prenda (o escribí cuántas hay). Podés ir por categoría y dejarlo a medias: queda guardado. «Corregir» pasa lo contado al stock. Lo que no contás no se toca.</p>
+          <p className="aviso" style={{ marginTop: -8 }}>Dos formas de contar: con la pickeadora (suma 1 por cada pickeo) o buscando la prenda y escribiendo cuántas hay. Podés ir por categoría y dejarlo a medias: queda guardado. «Corregir» pasa lo contado al stock. Lo que no contás no se toca.</p>
         </div>
         <div className="fila" style={{ gap: 8, flexWrap: "wrap" }}>
           <button className={modo === "stock" ? "principal" : ""} onClick={() => cambiarModo("stock")}>Auditar</button>
@@ -212,17 +212,18 @@ function ControlStock() {
             {empresa.etiquetaAltos.map((a) => <option key={a} value={a}>Rollo {empresa.etiquetaMm.ancho} x {a}</option>)}
           </select>
         </div>
+        <strong style={{ fontSize: 18, marginBottom: -6 }}>📷 CONTAR CON LA PICKEADORA <span className="aviso">· cada vez que pickeás suma 1</span></strong>
         <form className="fila" onSubmit={(e) => { e.preventDefault(); if (codigo.trim()) pickear(codigo); }}>
-          <input type="text" value={codigo} autoFocus autoComplete="off" onChange={(e) => setCodigo(e.target.value)} placeholder="Pickeá una prenda (o escribí su código)" style={{ flex: 1, minWidth: 200, fontSize: 18 }} />
-          <button className="principal" type="submit">Contar</button>
+          <input type="text" value={codigo} autoFocus autoComplete="off" onChange={(e) => setCodigo(e.target.value)} placeholder="Pasá la pickeadora acá (o escribí el código)" style={{ flex: 1, minWidth: 200, fontSize: 18 }} />
+          <button className="principal" type="submit">Sumar 1</button>
         </form>
-        <strong style={{ marginBottom: -6 }}>🔍 Buscar una prenda <span className="aviso">· solo para encontrarla, no cuenta</span></strong>
+        <strong style={{ fontSize: 18, marginBottom: -6 }}>🔍 BUSCAR PRENDA <span className="aviso">· solo para encontrarla, no suma nada</span></strong>
         <div className="fila" style={{ gap: 8 }}>
           <input type="search" value={buscar} autoComplete="off" aria-label="Buscar una prenda" onChange={(e) => { setBuscar(e.target.value); setPagina(0); }}
-            placeholder="Nombre o número, ej. jean o 198" style={{ flex: 1, minWidth: 200, fontSize: 18 }} />
+            placeholder="Escribí el nombre o el número, ej. jean o 198" style={{ flex: 1, minWidth: 200, fontSize: 18 }} />
           {buscando && <button onClick={() => { setBuscar(""); setPagina(0); }}>Borrar búsqueda</button>}
         </div>
-        {buscando && alDia && <span className="aviso">{visibles.length === 0 ? "No hay ninguna prenda así" : `${visibles.length} prenda(s) con «${buscar.trim()}»`} (en todas las categorías). Buscar no cuenta nada: escribí cuántas hay en la lista, o tocá ✓ si hay las que dice el sistema.</span>}
+        {buscando && alDia && <span className="aviso">{visibles.length === 0 ? "No hay ninguna prenda así" : `${visibles.length} prenda(s) con «${buscar.trim()}»`} (en todas las categorías). Para contarla, escribí cuántas hay en «¿Cuántas tengo?», o tocá ✓ si hay las que dice el sistema.</span>}
         {msg && <p className={`alerta${msg.mala ? " mala" : ""}`} role="status" style={{ margin: 0, fontSize: 16 }}>{msg.texto}</p>}
 
         {modo === "precios" && alDia && conPrecioNuevo.length === 0 && <p className="alerta" style={{ margin: 0 }}>No hay precios nuevos para actualizar en este local.</p>}
