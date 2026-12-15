@@ -13,11 +13,12 @@ import { fechaCorta, nombreSucursal, normalizar, pesos } from "@/lib/util";
 
 // Control de stock del local: pickear (suma 1) o escribir cuantas hay, ver la diferencia, corregir el stock y reetiquetar.
 type Ok = Extract<Awaited<ReturnType<typeof datosControl>>, { ok: true }>;
-type Ver = "todas" | "sin_contar" | "diferencia" | "falta_imprimir" | "para_activar";
+type Ver = "todas" | "atrasadas" | "sin_contar" | "diferencia" | "falta_imprimir" | "para_activar";
 // Dos trabajos distintos: solo controlar el stock (etiquetas al precio que se cobra hoy) o controlar y pasar a los precios nuevos.
 type Modo = "stock" | "precios";
 const ES_SKU = /^[a-z]{3}\d{6}$/i;
 const POR_PAGINA = 100;
+const CICLO = empresa.controlCiclo === "mes" ? { pasado: "el mes pasado", nombre: "mes", arranca: "el día 1" } : { pasado: "la semana pasada", nombre: "semana", arranca: "cada lunes" };
 
 // Buscar sin contar: cada palabra tiene que estar en el nombre o en el codigo ("198" trae REM000198, "jean" trae los jeans).
 // "rem198" tambien sirve: se completa con ceros como el codigo real.
@@ -79,9 +80,13 @@ function ControlStock() {
   const buscando = normalizar(buscar) !== "";
   // Buscando se ve todo lo que coincide, sin importar la categoria ni el filtro de abajo: es para encontrar UNA prenda.
   const visibles = buscando ? delModo.filter((f) => coincide(f, buscar)) : deCategoria.filter((f) => ver === "todas" || (ver === "sin_contar" && f.contado === null) || (ver === "diferencia" && !!f.diferencia)
-    || (ver === "falta_imprimir" && f.precioNuevo) || (ver === "para_activar" && f.pendiente && !f.precioNuevo));
+    || (ver === "atrasadas" && f.atrasada && f.contado === null) || (ver === "falta_imprimir" && f.precioNuevo) || (ver === "para_activar" && f.pendiente && !f.precioNuevo));
+  // Lo que no se controlo el ciclo pasado va primero (el resto sigue por categoria).
+  const primero = (f: FilaControl) => (f.atrasada && f.contado === null ? 0 : 1);
+  if (!buscando) visibles.sort((a, b) => primero(a) - primero(b));
   const paginas = Math.max(1, Math.ceil(visibles.length / POR_PAGINA));
   const pag = Math.min(pagina, paginas - 1);
+  const atrasadas = deCategoria.filter((f) => f.atrasada && f.contado === null);
   const contadas = deCategoria.filter((f) => f.contado !== null).length;
   const conDiferencia = deCategoria.filter((f) => f.diferencia);
   const porEtiquetar = deCategoria.filter((f) => f.precioNuevo);
@@ -191,7 +196,7 @@ function ControlStock() {
       <div className="no-print" style={{ display: "grid", gap: 12 }}>
         <div>
           <h1>Control de stock · {nombreSucursal(sucursal)}</h1>
-          <p className="aviso" style={{ marginTop: -8 }}>Dos formas de contar: con la pickeadora (suma 1 por cada pickeo) o buscando la prenda y escribiendo cuántas hay. Podés ir por categoría y dejarlo a medias: queda guardado. «Corregir» pasa lo contado al stock. Lo que no contás no se toca.</p>
+          <p className="aviso" style={{ marginTop: -8 }}>Dos formas de contar: con la pickeadora (suma 1 por cada pickeo) o buscando la prenda y escribiendo cuántas hay. El control se renueva solo {CICLO.arranca}: lo que no controlaste {CICLO.pasado} aparece primero. Podés ir por categoría y dejarlo a medias: queda guardado. «Corregir» pasa lo contado al stock. Lo que no contás no se toca.</p>
         </div>
         <div className="fila" style={{ gap: 8, flexWrap: "wrap" }}>
           <button className={modo === "stock" ? "principal" : ""} onClick={() => cambiarModo("stock")}>Auditar</button>
@@ -238,7 +243,7 @@ function ControlStock() {
             <strong>{contadas} de {deCategoria.length} prendas contadas{categoria ? " en esta categoría" : ""}</strong>
             <progress value={contadas} max={Math.max(1, deCategoria.length)} style={{ width: "100%" }} />
             <div className="fila" style={{ gap: 6, flexWrap: "wrap" }}>
-              {([["todas", `Todas (${deCategoria.length})`], ["sin_contar", `Sin contar (${deCategoria.length - contadas})`], ["diferencia", `Con diferencia (${conDiferencia.length})`],
+              {([["todas", `Todas (${deCategoria.length})`], ...(modo === "stock" && atrasadas.length ? [["atrasadas", `Quedaron de ${CICLO.pasado} (${atrasadas.length})`]] : []), ["sin_contar", `Sin contar (${deCategoria.length - contadas})`], ["diferencia", `Con diferencia (${conDiferencia.length})`],
                 ...(modo === "precios" ? [["falta_imprimir", `Falta imprimir (${porEtiquetar.length})`], ["para_activar", `Listas para activar (${listas.length})`]] : [])] as [Ver, string][]).map(([v, t]) => (
                 <button key={v} className={`chico ${ver === v ? "on" : ""}`} onClick={() => { setVer(v); setPagina(0); }}>{t}</button>
               ))}
@@ -261,7 +266,7 @@ function ControlStock() {
                 {visibles.slice(pag * POR_PAGINA, (pag + 1) * POR_PAGINA).map((f) => (
                   <tr key={f.sku} style={f.sku === ultima ? { background: "rgba(110,160,255,.18)" } : undefined}>
                     <td aria-label={f.contado === null ? "Sin contar" : f.diferencia ? "Con diferencia" : "Contada"}>{f.contado === null ? "⬜" : f.diferencia ? "⚠️" : "✅"}</td>
-                    <td><strong>{f.nombre}</strong><br /><span className="interno">{f.sku} · {f.cobraViejo === null ? pesos(f.precio) : modo === "stock" ? pesos(f.cobraViejo) : <>cobra {pesos(f.cobraViejo)} · nuevo <strong>{pesos(f.precio)}</strong></>}</span></td>
+                    <td><strong>{f.nombre}</strong><br /><span className="interno">{f.sku} · {f.cobraViejo === null ? pesos(f.precio) : modo === "stock" ? pesos(f.cobraViejo) : <>cobra {pesos(f.cobraViejo)} · nuevo <strong>{pesos(f.precio)}</strong></>}</span>{f.atrasada && f.contado === null && modo === "stock" && <><br /><span className="alerta" style={{ fontSize: 12, padding: "1px 6px", whiteSpace: "nowrap" }}>⏰ sin controlar {CICLO.pasado}</span></>}</td>
                     <td className="der">{f.stock}</td>
                     <td className="der">
                       <input type="number" inputMode="numeric" min={0} style={{ width: 76 }} aria-label={`Contadas de ${f.nombre}`} value={editando[f.sku] ?? (f.contado === null ? "" : String(f.contado))}

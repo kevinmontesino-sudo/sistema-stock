@@ -1166,6 +1166,16 @@ try {
     await debeFallar("Control: codigo inexistente", () => control.contar(DEPO, "ZZZ999999", { sumar: 1 }), /No existe/);
     igual("Control: terminar", (await control.terminar(DEPO)).prendas, 1);
     await debeFallar("Control: no hay dos terminar", () => control.terminar(DEPO), /No hay un control/);
+    // Renovacion semanal: un control abierto de un ciclo anterior se cierra solo y lo que no entro queda "atrasada".
+    await control.contar(DEPO, A1, { fijar: 3 });
+    await pool.query("update conteos set creado_en = now() - interval '9 days' where sucursal_id = $1 and cerrado_en is null", [DEPO]);
+    const nuevo = await control.listarControl(DEPO);
+    const f1 = nuevo.filas.find((f) => f.sku === A1)!, f2 = nuevo.filas.find((f) => f.sku === A2)!;
+    igual("Control semanal: el de hace 9 dias se cierra solo y arranca limpio", [nuevo.abierto, f1.contado], [null, null]);
+    igual("Control semanal: lo contado no queda atrasado, lo que no entro si", [f1.atrasada, f2.atrasada], [false, true]);
+    await control.contar(DEPO, A2, { fijar: 2 });
+    igual("Control semanal: dentro de la semana el control sigue abierto", [(await control.listarControl(DEPO)).abierto !== null, (await fila(A2)).contado], [true, 2]);
+    await control.terminar(DEPO);
 
     // Aumento de precios (solo la categoria de prueba): el precio nuevo corre en cada sucursal cuando reetiquetan
     const util = await import("../lib/util");
@@ -1326,6 +1336,10 @@ try {
 
   await paso("Pack Regalo", async () => {
     const P = empresa.packRegalo;
+    // La prueba no depende del stock real de la copia: si el local no tiene de alguna prenda del pack, se le cargan.
+    for (const [sku, minimo] of [[P.remera, 10], [P.boxer, 10], [P.docena, 6]] as [string, number][]) {
+      if ((await stockDe(sku, LOCAL)) < minimo) await repo.ajustarStock(sku, LOCAL, minimo, "prueba Pack Regalo");
+    }
     const hay = async () => Promise.all([P.remera, P.boxer, P.docena, P.porcion].map((k) => stockDe(k, LOCAL)));
     const efectivo = [{ medioId: "efectivo", monto: null }];
     const vp = (items: { sku: string; cant: number }[], pagos: { medioId: string; monto: number | null }[], packs: number, suc = LOCAL) =>

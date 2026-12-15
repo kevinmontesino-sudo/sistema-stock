@@ -23,20 +23,38 @@ export type FilaControl = {
   preciosActuales: PrecioEtiqueta[]; // los de la etiqueta que corresponde HOY en esta sucursal (para reponer una perdida)
   diasPendiente: number;
   pendiente: boolean; // cambio el precio y falta "Ya las pegue"
+  atrasada: boolean;  // hubo un control anterior y esta prenda no entro: quedo sin controlar el ciclo pasado
   urgente: boolean;   // fue una correccion: la caja YA cobra el precio nuevo y la etiqueta puesta esta mal
 };
 
+const TZ = "America/Argentina/Buenos_Aires";
+// Inicio del ciclo actual (lunes 00:00 hora argentina, o dia 1 del mes). Un control abierto antes de eso ya es del ciclo pasado.
+const INICIO_CICLO = `(date_trunc('${empresa.controlCiclo === "mes" ? "month" : "week"}', now() at time zone '${TZ}') at time zone '${TZ}')`;
+
+// Cierra solo el control que quedo abierto de un ciclo anterior: arranca uno limpio y lo que no se controlo pasa a "atrasada".
+async function renovarSiVencio(sucursal: string) {
+  const cerrados = (await pool.query<{ id: number }>(
+    `update conteos set cerrado_en = now(), cerrado_por = 'Cierre automático'
+     where sucursal_id = $1 and cerrado_en is null and creado_en < ${INICIO_CICLO} returning id::int as id`, [sucursal])).rows;
+  for (const { id } of cerrados) {
+    const x = (await pool.query<{ prendas: number; sin_corregir: number }>(
+      "select count(*)::int as prendas, count(*) filter (where corregido_en is null and contado <> sistema)::int as sin_corregir from conteo_items where conteo_id = $1", [id])).rows[0];
+    await auditar("control_stock_terminado", { sucursal, conteo: id, prendas: x.prendas, sinCorregir: x.sin_corregir, automatico: true });
+  }
+}
+
 export async function listarControl(sucursal: string) {
   sucOk(sucursal);
+  await renovarSiVencio(sucursal);
   const abierto = (await pool.query<{ id: number; creado_en: Date; creado_por: string }>(
     "select id::int as id, creado_en, creado_por from conteos where sucursal_id = $1 and cerrado_en is null", [sucursal])).rows[0];
-  const r = await pool.query<{ sku: string; tipo: string; categoria: string; nombre: string; precio: number; medios: PreciosMedio | null; stock: number; contado: number | null; sistema: number | null; corregido: boolean; cambio: boolean; impresas: number; viejo: number | null; mediosViejos: PreciosMedio | null; dias: number | null; urgente: boolean | null }>(
+  const r = await pool.query<{ sku: string; tipo: string; categoria: string; nombre: string; precio: number; medios: PreciosMedio | null; stock: number; contado: number | null; sistema: number | null; corregido: boolean; cambio: boolean; impresas: number; viejo: number | null; mediosViejos: PreciosMedio | null; dias: number | null; urgente: boolean | null; atrasada: boolean }>(
     `with cambio as (${SQL_CAMBIO_PRECIO}),
      imp as (select e.sku, sum(e.cantidad)::int as n from etiquetas_impresas e join cambio c on c.sku = e.sku and e.creado_en >= c.t where e.sucursal_id = $1 group by e.sku)
      select p.sku, p.tipo, t.nombre as categoria, p.nombre, p.precio_lista as precio, p.precios_medio as medios,
        coalesce(s.cantidad, 0)::int as stock, ci.contado, ci.sistema, ci.corregido_en is not null as corregido,
        cambio.sku is not null as cambio, coalesce(imp.n, 0)::int as impresas,
-       case when pp.cobra_nuevo then null else pp.lista_vieja end as viejo, pp.medios_viejos as "mediosViejos", pp.cobra_nuevo as urgente, floor(extract(epoch from now() - pp.creado_en) / 86400)::int as dias
+       case when pp.cobra_nuevo then null else pp.lista_vieja end as viejo, pp.medios_viejos as "mediosViejos", pp.cobra_nuevo as urgente, (prev.id is not null and not exists (select 1 from conteo_items pi where pi.conteo_id = prev.id and pi.sku = p.sku)) as atrasada, floor(extract(epoch from now() - pp.creado_en) / 86400)::int as dias
      from productos p
      join tipos t on t.codigo = p.tipo
      left join stock s on s.sku = p.sku and s.sucursal_id = $1
@@ -44,6 +62,7 @@ export async function listarControl(sucursal: string) {
      left join cambio on cambio.sku = p.sku
      left join imp on imp.sku = p.sku
      left join precios_pendientes pp on pp.sku = p.sku and pp.sucursal_id = $1 and pp.cerrado_en is null
+     left join (select id from conteos where sucursal_id = $1 and cerrado_en is not null order by id desc limit 1) prev on true
      where p.activo and (coalesce(s.cantidad, 0) > 0 or ci.sku is not null or pp.sku is not null)
      order by lower(t.nombre), p.nombre_norm, p.sku`, [sucursal, abierto?.id ?? 0]);
   const medios = await listarMediosPago();
@@ -53,7 +72,7 @@ export async function listarControl(sucursal: string) {
     return {
       sku: x.sku, tipo: x.tipo, categoria: x.categoria, nombre: x.nombre, precio: x.precio, precios: preciosDe(x.precio, medios, x.medios),
       stock: x.stock, contado: x.contado, diferencia: x.contado === null ? null : x.corregido ? 0 : x.contado - (x.sistema ?? x.stock), corregido: x.corregido,
-      precioNuevo: faltan > 0, faltanEtiquetas: faltan, cobraViejo: x.viejo, diasPendiente: x.dias ?? 0, pendiente: x.urgente !== null, urgente: x.urgente === true,
+      precioNuevo: faltan > 0, faltanEtiquetas: faltan, cobraViejo: x.viejo, diasPendiente: x.dias ?? 0, pendiente: x.urgente !== null, urgente: x.urgente === true, atrasada: x.atrasada,
       preciosActuales: x.viejo === null ? preciosDe(x.precio, medios, x.medios) : preciosDe(x.viejo, medios, x.mediosViejos),
     };
   });
@@ -68,6 +87,7 @@ export async function listarControl(sucursal: string) {
 }
 
 async function abrir(sucursal: string) {
+  await renovarSiVencio(sucursal);
   await pool.query("insert into conteos (sucursal_id, creado_por) values ($1, $2) on conflict (sucursal_id) where cerrado_en is null do nothing", [sucursal, quien()]);
   return (await pool.query<{ id: number }>("select id::int as id from conteos where sucursal_id = $1 and cerrado_en is null", [sucursal])).rows[0].id;
 }

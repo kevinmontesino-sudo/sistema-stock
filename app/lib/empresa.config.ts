@@ -47,6 +47,8 @@ export const empresa = {
     remera: "REM000195", boxer: "BOX000010", docena: "MED000001", porcion: "MED900001", porcionesPorDocena: 4,
     locales: ["zelarrayan", "white", "sanlorenzo"] as string[],
   },
+  // Control de stock: se renueva solo cada semana (arranca el lunes) o cada mes. Lo que no se controlo en el ciclo anterior aparece primero.
+  controlCiclo: "semana" as "semana" | "mes",
   // Gift cards: se venden por cualquier monto. Estos son los botones rapidos; el maximo es para frenar un cero de mas.
   giftCards: [50_000, 100_000, 150_000] as number[],
   giftCardMaxima: 1_000_000,
