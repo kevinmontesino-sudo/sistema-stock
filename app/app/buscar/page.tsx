@@ -185,7 +185,7 @@ export default function Buscar() {
                   {efectivo && <td>{pesos(precioDeMedio(p, efectivo))}</td>}
                   {empresa.sucursales.map((s) => (
                     <td key={s.id} className="der">
-                      {p.stock[s.id] ?? 0}
+                      {p.sku === empresa.feria.sku ? "sin límite" : p.stock[s.id] ?? 0}
                       {p.enCamino[s.id] ? <div className="interno">+{p.enCamino[s.id]} en camino</div> : null}
                     </td>
                   ))}
@@ -193,8 +193,8 @@ export default function Buscar() {
                     {puedeEtiquetar && <button className="chico" onClick={() => abrir(p, "etiqueta")}>🏷️ Etiqueta</button>}{" "}
                     <button className="chico" onClick={() => verIngresos(p)}>Ingresos</button>{" "}
                     {puedeEditar && <button className="chico" onClick={() => abrir(p, "editar")}>Editar</button>}{" "}
-                    {puedeAjustar && <button className="chico" onClick={() => abrir(p, "ajustar")}>Ajustar stock</button>}{" "}
-                    {puedeEliminar && <button className="chico" onClick={() => borrar(p)}>Eliminar</button>}
+                    {puedeAjustar && p.sku !== empresa.feria.sku && <button className="chico" onClick={() => abrir(p, "ajustar")}>Ajustar stock</button>}{" "}
+                    {puedeEliminar && p.sku !== empresa.feria.sku && <button className="chico" onClick={() => borrar(p)}>Eliminar</button>}
                   </td>
                 </tr>
               ))}
@@ -251,7 +251,7 @@ export default function Buscar() {
           <div className="campo"><span>Precio de lista</span>
             <input type="text" inputMode="numeric" value={fmtMonto(precio)} onChange={(e) => setPrecio(soloDigitos(e.target.value))} style={{ width: 160 }} />
           </div>
-          {empresa.sucursales.some((x) => (elegido.stock[x.id] ?? 0) > 0) && (
+          {elegido.sku !== empresa.feria.sku && empresa.sucursales.some((x) => (elegido.stock[x.id] ?? 0) > 0) && (
             <p className="alerta">Está etiquetada en: <strong>{empresa.sucursales.filter((x) => (elegido.stock[x.id] ?? 0) > 0).map((x) => `${x.nombre} ${elegido.stock[x.id]}`).join(" · ")}</strong>. Si cambiás el precio, esos locales reciben el aviso para reetiquetar.</p>
           )}
           <label className="fila" style={{ gap: 6 }}><input type="checkbox" checked={yaCorre} onChange={(e) => setYaCorre(e.target.checked)} />
