@@ -1334,6 +1334,35 @@ try {
     process.env.PASE_SEPARAR_SECRET = antes ?? "";
   });
 
+  await paso("Feria: producto sin stock, 5 por $10.000 por tanda", async () => {
+    const F = empresa.feria;
+    // La prueba apaga las promos reales al empezar: la de la feria se prende para probarla (al final se vuelven a prender las reales).
+    await pool.query("update promos set activa = true where nombre = 'Feria: 5 por $10.000'");
+    const vf = (cant: number, medioId: string, extra: { sku: string; cant: number }[] = []) =>
+      repo.registrarVenta(LOCAL, [{ sku: F.sku, cant }, ...extra], [{ medioId, monto: null }]);
+    const hayFilas = async () => (await pool.query("select count(*)::int n from stock where sku = $1", [F.sku])).rows[0].n;
+    const movs = async () => (await pool.query("select count(*)::int n from movimientos where sku = $1", [F.sku])).rows[0].n;
+    igual("Feria: el producto y la promo existen", [!!(await repo.productoPorSku(F.sku)), (await repo.promosVigentes(LOCAL)).some((p) => p.skus.includes(F.sku) && p.n === 5 && p.m === 4)], [true, true]);
+    const unas = await vf(1, "efectivo"); ventas.push({ nombre: "Feria 1", v: unas });
+    igual("Feria: 1 unidad = 2.500 en efectivo (sin descuento de efectivo)", [unas.total, unas.subtotal], [2500, 2500]);
+    igual("Feria: el mismo precio con transferencia y tarjeta", [(await vf(1, "transferencia")).total, (await vf(1, "tarjeta")).total], [2500, 2500]);
+    igual("Feria: 4 unidades = 10.000 (todavia no hay tanda)", (await vf(4, "efectivo")).total, 10000);
+    const cinco = await vf(5, "efectivo");
+    igual("Feria: 5 unidades = 10.000 (2.000 cada una)", [cinco.total, cinco.promo?.monto], [10000, 2500]);
+    igual("Feria: 10 unidades = 20.000", (await vf(10, "transferencia")).total, 20000);
+    const trece = await vf(13, "tarjeta");
+    igual("Feria: 13 unidades = 2 tandas + 3 sueltas = 27.500", trece.total, 27500);
+    igual("Feria: sin cambio y sin stock (no crea stock ni movimientos)", [trece.items.every((i) => i.sinCambio), await hayFilas(), await movs()], [true, 0, 0]);
+    // Mezclada con una prenda comun: la prenda baja su stock y paga su medio; la feria no toca nada.
+    await repo.ajustarStock(A, LOCAL, 5, "prueba feria");
+    const antes = await stockDe(A, LOCAL);
+    const mezcla = await vf(5, "efectivo", [{ sku: A, cant: 1 }]);
+    igual("Feria: mezclada con otra prenda", [await stockDe(A, LOCAL), mezcla.items.length, await hayFilas()], [antes - 1, 2, 0]);
+    // Anular: la feria no vuelve a ningun stock.
+    await repo.anularVenta(trece.codigo, "prueba de anulacion feria", { soloSucursal: LOCAL, admin: false });
+    igual("Feria: anular no crea stock", [await hayFilas(), await movs()], [0, 0]);
+    ventas.push({ nombre: "Feria mezcla", v: mezcla });
+  });
   await paso("Pack Regalo", async () => {
     const P = empresa.packRegalo;
     // La prueba no depende del stock real de la copia: si el local no tiene de alguna prenda del pack, se le cargan.

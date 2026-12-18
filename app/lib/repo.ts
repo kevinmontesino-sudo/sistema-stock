@@ -20,6 +20,9 @@ const falla = (m: string): never => {
   throw new ErrorNegocio(m);
 };
 
+const STOCK_FERIA = 9999;
+const esFeria = (sku: string) => sku === empresa.feria.sku;
+
 const SELECT_PRODUCTO = `
   select p.sku, p.tipo, p.nombre, p.precio_lista as precio, p.precios_medio as "preciosMedio", p.foto_url as foto, p.creado_en as creado,
     (select max(c.creado_en) from cargas c where c.sku = p.sku) as "ultimoIngreso",
@@ -34,6 +37,8 @@ const SELECT_PRODUCTO = `
 type Fila = Omit<Producto, "creado" | "ultimoIngreso"> & { creado: Date; ultimoIngreso: Date | null };
 const aProducto = (f: Fila): Producto => ({
   ...f,
+  // El producto de feria no tiene stock: la caja lo ve siempre disponible en los locales.
+  stock: f.sku === empresa.feria.sku ? Object.fromEntries(empresa.sucursales.map((s) => [s.id, STOCK_FERIA])) : f.stock,
   creado: new Date(f.creado).toISOString(),
   ultimoIngreso: new Date(f.ultimoIngreso ?? f.creado).toISOString(),
 });
@@ -57,7 +62,8 @@ export async function listar(
   if (f.sucursalConStock) {
     // Puede ser una sola sucursal o varias separadas por coma (el deposito vende tambien con el stock de San Lorenzo).
     params.push(f.sucursalConStock.split(",").map((x) => x.trim()).filter(Boolean));
-    cond.push(`exists (select 1 from stock x where x.sku = p.sku and x.sucursal_id = any($${params.length}::text[]) and x.cantidad > 0)`);
+    params.push(empresa.feria.sku);
+    cond.push(`(p.sku = $${params.length} or exists (select 1 from stock x where x.sku = p.sku and x.sucursal_id = any($${params.length - 1}::text[]) and x.cantidad > 0))`);
   }
   params.push(f.limite ?? 100);
   const r = await db.query<Fila>(
@@ -152,6 +158,7 @@ export async function vistaPrevia(a: { categoria: string; nombre: string; precio
 }
 
 async function sumarStock(c: PoolClient, sku: string, sucursal: string, delta: number) {
+  if (esFeria(sku)) return; // sin stock
   await c.query(
     `insert into stock (sku, sucursal_id, cantidad) values ($1, $2, $3)
      on conflict (sku, sucursal_id) do update set cantidad = stock.cantidad + excluded.cantidad`,
@@ -160,6 +167,7 @@ async function sumarStock(c: PoolClient, sku: string, sucursal: string, delta: n
 }
 
 async function stockActual(c: PoolClient, sku: string, sucursal: string) {
+  if (esFeria(sku)) return STOCK_FERIA * 1000;
   const r = await c.query<{ cantidad: number }>(
     "select cantidad from stock where sku = $1 and sucursal_id = $2 for update",
     [sku, sucursal],
@@ -171,6 +179,7 @@ async function mov(
   c: PoolClient, sku: string, cantidad: number, desde: string | null, hasta: string | null,
   tipo: string, extra: { motivo?: string; ventaId?: number } = {},
 ) {
+  if (esFeria(sku)) return; // sin stock: no hay movimientos
   await c.query(
     "insert into movimientos (sku, cantidad, desde, hasta, tipo, motivo, venta_id, usuario_id) values ($1, $2, $3, $4, $5, $6, $7, $8)",
     [sku, cantidad, desde, hasta, tipo, extra.motivo ?? null, extra.ventaId ?? null, usuarioEnCurso()?.id ?? null],
@@ -910,7 +919,7 @@ export async function registrarVenta(sucursal: string, itemsPedidos: { sku: stri
       const pe = mr.rows.find((m) => m.id === "efectivo")?.ajustePct ?? 0, pt = mr.rows.find((m) => m.id === "transferencia")?.ajustePct ?? 0;
       cuentaTicket = { cliente: cli.nombre, medio: cuenta!.medio, saldoLista, saldoTransferencia: Math.round(saldoLista * (1 + pt / 100)), saldoEfectivo: Math.round(saldoLista * (1 + pe / 100)) };
     }
-    const sinCambio = prods.map((_, i) => !!(auto.promo?.sinCambio && auto.detalle?.entran[i]) || !!(manuales[i] && !esManualNxm(manuales[i]!) && manuales[i]!.sinCambio));
+    const sinCambio = prods.map((p, i) => esFeria(p.sku) || !!(auto.promo?.sinCambio && auto.detalle?.entran[i]) || !!(manuales[i] && !esManualNxm(manuales[i]!) && manuales[i]!.sinCambio));
     for (const [idx, p] of prods.entries()) {
       const cant = items[idx].cant;
       await c.query(

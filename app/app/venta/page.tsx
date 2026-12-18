@@ -322,6 +322,12 @@ export default function VentaPage() {
     else elegirFaltante(p, { modo: "sin_cargar" });
   }
 
+  async function agregarFeria() {
+    const r = await obtenerProducto(empresa.feria.sku);
+    if (!r.ok) return setAviso(`No está cargado el ${empresa.feria.nombre}. Avisá a la oficina.`);
+    agregarProducto(r.producto);
+  }
+
   const agregar = useCallback(async (codigo: string) => {
     const texto = codigo.trim();
     if (!texto) return;
@@ -654,7 +660,7 @@ export default function VentaPage() {
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => { agregarProducto(p); setManual(""); setSel(-1); }}>
                 <span>{p.nombre} <small>· {p.sku}</small></span>
-                <span><strong>{pesos(precioEn(p, origenesDe(sucursal, origenFijo)[0]).precio)}</strong> <small>{sucursal === DEPOSITO ? origenesDe(sucursal, origenFijo).map((o) => `${p.stock[o] ?? 0} en ${nombreSucursal(o)}`).join(" · ") : `${p.stock[sucursal] ?? 0} acá`}</small></span>
+                <span><strong>{pesos(precioEn(p, origenesDe(sucursal, origenFijo)[0]).precio)}</strong> <small>{p.sku === empresa.feria.sku ? "sin límite" : sucursal === DEPOSITO ? origenesDe(sucursal, origenFijo).map((o) => `${p.stock[o] ?? 0} en ${nombreSucursal(o)}`).join(" · ") : `${p.stock[sucursal] ?? 0} acá`}</small></span>
               </button>
             ))}
           </div>
@@ -680,6 +686,10 @@ export default function VentaPage() {
           <span className="aviso" style={{ marginLeft: 8 }}>Remera + bóxer + 3 pares · solo efectivo</span>
         </div>
       )}
+      <div className="no-print" style={{ margin: "0 0 12px" }}>
+        <button type="button" style={{ fontSize: 16 }} onClick={agregarFeria}>🎪 {empresa.feria.nombre} · {pesos(empresa.feria.precio)}</button>
+        <span className="aviso" style={{ marginLeft: 8 }}>cada toque suma 1 · {empresa.feria.tanda} por {pesos(empresa.feria.precioTanda)} · sin cambio</span>
+      </div>
       {recuperada && hayCarrito && (
         <p className="alerta no-print" role="status" style={{ margin: "0 0 12px", fontSize: 15 }}>
           Se recuperó la venta que estaba cargada en esta PC. <button type="button" className="chico" onClick={() => { if (confirm("¿Borrar todo lo cargado y empezar de cero?")) empezarDeCero(); }}>Empezar de cero</button>
@@ -734,7 +744,7 @@ export default function VentaPage() {
                   <td>{f.producto.foto && <img src={f.producto.foto} alt="" className="miniatura" />}</td>
                   <td>
                     <strong>{f.producto.nombre}</strong><br />
-                    <span className="interno"><span className="mono">{f.producto.sku}</span> · {pesos(f.producto.precio)} c/u · hay {f.producto.stock[f.origen] ?? 0} {sucursal === DEPOSITO ? `en ${nombreSucursal(f.origen)}` : "acá"}</span>
+                    <span className="interno"><span className="mono">{f.producto.sku}</span> · {pesos(f.producto.precio)} c/u · {f.producto.sku === empresa.feria.sku ? "sin límite de stock" : <>hay {f.producto.stock[f.origen] ?? 0} {sucursal === DEPOSITO ? `en ${nombreSucursal(f.origen)}` : "acá"}</>}</span>
                     {f.faltante && (
                       <><br /><strong style={{ background: "#fff3c4", color: "#000", padding: "1px 6px", borderRadius: 4, fontSize: 13 }}>
                         {f.faltante.modo === "traer" ? `Sin stock acá: al cobrar se pasa de ${nombreSucursal(f.faltante.desde)}` : "No estaba cargada: al cobrar se suma al stock"}

@@ -47,6 +47,9 @@ export const empresa = {
     remera: "REM000195", boxer: "BOX000010", docena: "MED000001", porcion: "MED900001", porcionesPorDocena: 4,
     locales: ["zelarrayan", "white", "sanlorenzo"] as string[],
   },
+  // FERIA (12/2026): un solo producto "de feria" a precio fijo, SIN stock (se puede vender cualquier cantidad; no entra en inventario ni controles).
+  // El mismo precio con cualquier medio de pago y sin cambio. La promo "cada 5 a $10.000" es una NxM comun (5 lleva, 4 paga) cargada en la base (db/044).
+  feria: { sku: "FER000001", nombre: "Producto de feria", precio: 2_500, tanda: 5, precioTanda: 10_000 },
   // Control de stock: se renueva solo cada semana (arranca el lunes) o cada mes. Lo que no se controlo en el ciclo anterior aparece primero.
   controlCiclo: "semana" as "semana" | "mes",
   // Gift cards: se venden por cualquier monto. Estos son los botones rapidos; el maximo es para frenar un cero de mas.
