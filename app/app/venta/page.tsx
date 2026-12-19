@@ -231,6 +231,7 @@ export default function VentaPage() {
 
   // Solo se puede vender lo que hay en esta sucursal.
   const agregarProducto = useCallback((p: Producto) => {
+    if (p.sku === empresa.feria.sku && !empresa.feria.locales.includes(sucursal)) return setAviso(`El ${empresa.feria.nombre} se vende solo en ${empresa.feria.locales.map(nombreSucursal).join(" o ")}.`);
     if (esDelPackSolo(p.sku)) return setAviso(`Los soquetes x3 sueltos son solo para el ${PACK.nombre}: usá el botón «${PACK.nombre}».`);
     const origenes = origenesDe(sucursal, origenFijo);
     const hayEn = (o: string) => p.stock[o] ?? 0;
@@ -400,12 +401,19 @@ export default function VentaPage() {
   function quitarPacks() { pedidoPacks.current++; packsPedidos.current = 0; setTextoPacks(null); ponerPacks(0); }
 
   // Con un pack en la venta no corren gift cards ni notas (se paga solo en efectivo).
+  // La feria tambien se paga solo en efectivo (toda la compra).
+  const hayFeria = lineas.some((l) => l.producto.sku === empresa.feria.sku);
+  const soloEfvo = packs > 0 || hayFeria;
+  const soloEfvoDe = packs > 0 ? PACK.nombre : empresa.feria.nombre;
   useEffect(() => {
-    if (!packs || !notas.length) return;
+    if (!soloEfvo) return;
+    setMixto(false);
+    setMedioSel((m) => (m === "efectivo" ? m : "efectivo"));
+    if (!notas.length) return;
     setNotas([]);
     setCodigoGift(null);
-    setAviso(`El ${PACK.nombre} se paga solo en efectivo: en esta venta no se puede usar gift card ni nota de crédito.`);
-  }, [packs, notas.length]);
+    setAviso(`${soloEfvoDe === PACK.nombre ? `El ${PACK.nombre}` : "El producto de feria"} se paga solo en efectivo: en esta venta no se puede usar gift card ni nota de crédito.`);
+  }, [soloEfvo, soloEfvoDe, notas.length]);
 
   async function confirmar() {
     const t = manual.trim();
@@ -536,7 +544,7 @@ export default function VentaPage() {
   async function cobrar() {
     if (cobrando || !calc || !calc.ok) return;
     if (vuelto !== null && vuelto < 0) return setAviso(`El cliente entrega menos de lo que falta en efectivo (${pesos(pagoEfectivo!.monto)})`);
-    if (packs && (cliente || notas.length || medioSel !== "efectivo" || mixto)) return setAviso(`El ${PACK.nombre} se paga solo en efectivo.`);
+    if (soloEfvo && (cliente || notas.length || medioSel !== "efectivo" || mixto)) return setAviso(`${packs > 0 ? `El ${PACK.nombre}` : "El producto de feria"} se paga solo en efectivo.`);
     if (cliente && notas.length) return setAviso("Una venta a cuenta no se paga con nota de crédito ni gift card: quitalas o elegí «venta normal».");
     if (cliente && superaLimite && autorizoCuenta.trim().length < 2) return setAviso(`${cliente.nombre} se pasa de su límite de deuda: anotá quién lo autorizó (su vendedor o Tomás).`);
     if (compartida && !clienteCuenta && vendedorId !== null && vendedor2Id === null) return setAviso("Marcaste comisión compartida: elegí el segundo vendedor o destildala.");
@@ -686,10 +694,12 @@ export default function VentaPage() {
           <span className="aviso" style={{ marginLeft: 8 }}>Remera + bóxer + 3 pares · solo efectivo</span>
         </div>
       )}
-      <div className="no-print" style={{ margin: "0 0 12px" }}>
-        <button type="button" style={{ fontSize: 16 }} onClick={agregarFeria}>🎪 {empresa.feria.nombre} · {pesos(empresa.feria.precio)}</button>
-        <span className="aviso" style={{ marginLeft: 8 }}>cada toque suma 1 · {empresa.feria.tanda} por {pesos(empresa.feria.precioTanda)} · sin cambio</span>
-      </div>
+      {empresa.feria.locales.includes(sucursal) && (
+        <div className="no-print" style={{ margin: "0 0 12px" }}>
+          <button type="button" style={{ fontSize: 16 }} onClick={agregarFeria}>🎪 {empresa.feria.nombre} · {pesos(empresa.feria.precio)}</button>
+          <span className="aviso" style={{ marginLeft: 8 }}>cada toque suma 1 · {empresa.feria.tanda} por {pesos(empresa.feria.precioTanda)} · solo efectivo · sin cambio</span>
+        </div>
+      )}
       {recuperada && hayCarrito && (
         <p className="alerta no-print" role="status" style={{ margin: "0 0 12px", fontSize: 15 }}>
           Se recuperó la venta que estaba cargada en esta PC. <button type="button" className="chico" onClick={() => { if (confirm("¿Borrar todo lo cargado y empezar de cero?")) empezarDeCero(); }}>Empezar de cero</button>
@@ -849,7 +859,7 @@ export default function VentaPage() {
         {usados.length > 0 && lineas.length > 0 && (
           <p style={{ margin: "8px 0 0", fontSize: 18 }}>{restoLista === 0 ? <strong>Queda todo cubierto.</strong> : <>Falta pagar <strong>{pesos(restoLista)}</strong> a precio de lista.</>}</p>
         )}
-        {!cliente && !packs && (codigoGift === null ? (
+        {!cliente && !soloEfvo && (codigoGift === null ? (
           <button type="button" className="chico" style={{ marginTop: 12 }} onClick={() => setCodigoGift("")}>🎁 {notas.length ? "Agregar otra gift card" : "Pagar con gift card"}</button>
         ) : (
           <form className="fila" style={{ gap: 6, marginTop: 12, flexWrap: "wrap" }} onSubmit={(e) => {
@@ -864,7 +874,7 @@ export default function VentaPage() {
           </form>
         ))}
 
-        {sucursal === DEPOSITO && mayoristas.length > 0 && !packs && (
+        {sucursal === DEPOSITO && mayoristas.length > 0 && !soloEfvo && (
           <div className="tarjeta" style={{ margin: "16px 0 0", display: "grid", gap: 8 }}>
             <strong>Venta por teléfono a cuenta (cliente mayorista)</strong>
             <select value={clienteCuenta ?? ""} onChange={(e) => { const v = e.target.value ? Number(e.target.value) : null; setClienteCuenta(v); setAutorizoCuenta(""); setMedioSel(null); setMixto(false); setRecibido(""); if (v) { setNotas([]); setCodigoGift(null); } }}>
@@ -891,15 +901,15 @@ export default function VentaPage() {
           <>
             <p className="rotulo" style={{ margin: "16px 0 8px" }}>{cliente ? "¿Qué medio acordaron?" : "¿Cómo paga?"}</p>
             <div className="medios">
-              {mediosVenta.filter((m) => (packs ? m.id === "efectivo" : !cliente || m.id === "efectivo" || m.id === "transferencia")).map((m) => (
+              {mediosVenta.filter((m) => (soloEfvo ? m.id === "efectivo" : !cliente || m.id === "efectivo" || m.id === "transferencia")).map((m) => (
                 <button key={m.id} className={`medio ${m.id === medioSel ? "elegido" : ""}`} onClick={() => { setMedioSel(m.id); setRecibido(""); }} aria-pressed={m.id === medioSel}>
                   <span className="medio-nombre">{m.nombre}</span>
                   <span className="medio-monto">{pesos((restoLista > 0 ? precioMedio(restoLista, m.ajustePct) : 0) + packs * PACK.precio)}</span>
-                  <span className="medio-pct">{packs ? "el pack es solo en efectivo" : etiquetaPct(m.ajustePct)}</span>
+                  <span className="medio-pct">{packs ? "el pack es solo en efectivo" : hayFeria ? "la feria es solo en efectivo" : etiquetaPct(m.ajustePct)}</span>
                 </button>
               ))}
             </div>
-            {!cliente && !packs && (
+            {!cliente && !soloEfvo && (
               <button className="chico" style={{ marginTop: 8 }} onClick={() => { setMixto(true); setMedioSel(null); setRecibido(""); setPago1("efectivo"); setPago2("transferencia"); setEntrega1(""); }}>
                 Pagar con más de un medio
               </button>

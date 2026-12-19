@@ -748,6 +748,11 @@ export async function registrarVenta(sucursal: string, itemsPedidos: { sku: stri
     if (!PACK.locales.includes(origenPack) || !origenOk(sucursal, origenPack, permitidos)) falla(`El ${PACK.nombre} se vende solo en los locales`);
     if (cuenta || pagos.length !== 1 || pagos[0].medioId !== "efectivo" || pagos[0].monto !== null) falla(`El ${PACK.nombre} se paga SOLO en efectivo (toda la compra). Si quiere pagar lo demás de otra forma, hacé dos ventas.`);
   }
+  // Producto de feria: solo en los locales que dice la config (White) y solo en efectivo (toda la compra).
+  if (itemsPedidos.some((i) => esFeria(i.sku))) {
+    if (!empresa.feria.locales.includes(sucursal)) falla(`El ${empresa.feria.nombre} se vende solo en ${empresa.feria.locales.map(nombreSucursal).join(" o ")}`);
+    if (cuenta || pagos.length !== 1 || pagos[0].medioId !== "efectivo" || pagos[0].monto !== null) falla(`El ${empresa.feria.nombre} se paga SOLO en efectivo (toda la compra). Si quiere pagar lo demás de otra forma, hacé dos ventas.`);
+  }
   if ([...itemsPedidos, ...regalosPedidos].some((i) => esDelPackSolo(i.sku))) falla(`Los soquetes sueltos x3 son solo para el ${PACK.nombre}`);
   // Venta A CUENTA de un cliente mayorista (solo Deposito): el medio se acuerda al vender y el precio sale con ese medio; no entra plata a la caja
   // (queda como deuda del cliente en valor de lista). No se mezcla con notas de credito ni con pagos en partes.

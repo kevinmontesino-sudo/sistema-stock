@@ -1342,15 +1342,18 @@ try {
       repo.registrarVenta(LOCAL, [{ sku: F.sku, cant }, ...extra], [{ medioId, monto: null }]);
     const hayFilas = async () => (await pool.query("select count(*)::int n from stock where sku = $1", [F.sku])).rows[0].n;
     const movs = async () => (await pool.query("select count(*)::int n from movimientos where sku = $1", [F.sku])).rows[0].n;
-    igual("Feria: el producto y la promo existen", [!!(await repo.productoPorSku(F.sku)), (await repo.promosVigentes(LOCAL)).some((p) => p.skus.includes(F.sku) && p.n === 5 && p.m === 4)], [true, true]);
+    igual("Feria: el producto y la promo existen (la promo solo en White y en efectivo)", [!!(await repo.productoPorSku(F.sku)), (await repo.promosVigentes(LOCAL)).some((p) => p.skus.includes(F.sku) && p.n === 5 && p.m === 4 && p.medios.join() === "efectivo"), (await repo.promosVigentes("zelarrayan")).some((p) => p.skus.includes(F.sku))], [true, true, false]);
     const unas = await vf(1, "efectivo"); ventas.push({ nombre: "Feria 1", v: unas });
     igual("Feria: 1 unidad = 2.500 en efectivo (sin descuento de efectivo)", [unas.total, unas.subtotal], [2500, 2500]);
-    igual("Feria: el mismo precio con transferencia y tarjeta", [(await vf(1, "transferencia")).total, (await vf(1, "tarjeta")).total], [2500, 2500]);
+    await debeFallar("Feria: no se paga con transferencia", () => vf(1, "transferencia"), /SOLO en efectivo/);
+    await debeFallar("Feria: no se paga con tarjeta", () => vf(1, "tarjeta"), /SOLO en efectivo/);
+    await debeFallar("Feria: no se paga con dos medios", () => repo.registrarVenta(LOCAL, [{ sku: F.sku, cant: 1 }], [{ medioId: "efectivo", monto: 1000 }, { medioId: "transferencia", monto: null }]), /SOLO en efectivo/);
+    await debeFallar("Feria: solo se vende en White", () => repo.registrarVenta("zelarrayan", [{ sku: F.sku, cant: 1 }], [{ medioId: "efectivo", monto: null }]), /solo en White/);
     igual("Feria: 4 unidades = 10.000 (todavia no hay tanda)", (await vf(4, "efectivo")).total, 10000);
     const cinco = await vf(5, "efectivo");
     igual("Feria: 5 unidades = 10.000 (2.000 cada una)", [cinco.total, cinco.promo?.monto], [10000, 2500]);
-    igual("Feria: 10 unidades = 20.000", (await vf(10, "transferencia")).total, 20000);
-    const trece = await vf(13, "tarjeta");
+    igual("Feria: 10 unidades = 20.000", (await vf(10, "efectivo")).total, 20000);
+    const trece = await vf(13, "efectivo");
     igual("Feria: 13 unidades = 2 tandas + 3 sueltas = 27.500", trece.total, 27500);
     igual("Feria: sin cambio y sin stock (no crea stock ni movimientos)", [trece.items.every((i) => i.sinCambio), await hayFilas(), await movs()], [true, 0, 0]);
     // Mezclada con una prenda comun: la prenda baja su stock y paga su medio; la feria no toca nada.
