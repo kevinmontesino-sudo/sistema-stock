@@ -8,6 +8,7 @@ mkdir -p "$BASE" && chmod 700 "$BASE"
 [ -f .env.prod.local ] || { echo "Falta app/.env.prod.local (la conexion a la base real)."; exit 1; }
 cp .env.prod.local "$BASE/prod.env" && chmod 600 "$BASE/prod.env"
 cp scripts/respaldo-completo.sh "$BASE/respaldo-completo.sh" && chmod 700 "$BASE/respaldo-completo.sh"
+cp scripts/respaldo-nube.sh "$BASE/respaldo-nube.sh" && chmod 700 "$BASE/respaldo-nube.sh"
 PLIST="$HOME/Library/LaunchAgents/com.xmenosmasprendas.respaldo-stock.plist"
 cat > "$PLIST" <<PLIST_EOF
 <?xml version="1.0" encoding="UTF-8"?>

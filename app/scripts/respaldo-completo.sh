@@ -33,3 +33,6 @@ ls -1t "$DESTINO"/stock-*.dump 2>/dev/null | tail -n +11 | while read -r viejo; 
   [ -n "$(find "$viejo" -mtime +30 2>/dev/null)" ] && rm -f "$viejo"
 done
 echo "Respaldo listo: $ARCHIVO"
+
+# Copia afuera (nube, encriptada). Si falla, avisa en pantalla y queda en el log, pero el respaldo local ya esta hecho.
+[ -f "$(dirname "$0")/respaldo-nube.sh" ] && bash "$(dirname "$0")/respaldo-nube.sh" || true
