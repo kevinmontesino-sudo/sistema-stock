@@ -486,6 +486,15 @@ export default function VentaPage() {
   const mediosVenta = sinDescEfvo ? mediosParaPromo(medios, { descuentoEfectivo: false })
     : mediosDelCarrito(medios, pagas.map((l) => ({ precio: precioEf(l), preciosMedio: l.producto.preciosMedio, cant: l.cant })));
   const promoAplicada = especial ? null : auto.promo;
+  // Cuanto sale si se paga TODO con ese medio. Las promos que valen solo con ciertos medios (ej. solo efectivo) ya cuentan en el boton,
+  // aunque todavia no se haya tocado el medio. Con descuento especial, notas, cuenta o promos a mano se deja el calculo de siempre (null).
+  const montoSiPaga = (m: { id: string; ajustePct: number }) => {
+    if (especial || notas.length || cliente || pagas.some((l) => manualPromo(l))) return null;
+    const a = mejorPromoConManuales(promosParaMedios(conNxmManual, [m.id]), itemsPromo);
+    const sinDesc = !!a.promo && !a.promo.descuentoEfectivo;
+    const lista = sinDesc ? mediosParaPromo(medios, { descuentoEfectivo: false }) : mediosDelCarrito(medios, pagas.map((l) => ({ precio: precioEf(l), preciosMedio: l.producto.preciosMedio, cant: l.cant })));
+    return { monto: precioMedio(subtotal - a.descuento, lista.find((x) => x.id === m.id)?.ajustePct ?? m.ajustePct), conPromo: a.descuento > 0 };
+  };
 
   // Pagos: un solo medio (paga todo) o dos (el primero entrega un monto y el segundo paga lo que falta).
   const entrega1Num = parseInt(entrega1) || 0;
@@ -904,8 +913,12 @@ export default function VentaPage() {
               {mediosVenta.filter((m) => (soloEfvo ? m.id === "efectivo" : !cliente || m.id === "efectivo" || m.id === "transferencia")).map((m) => (
                 <button key={m.id} className={`medio ${m.id === medioSel ? "elegido" : ""}`} onClick={() => { setMedioSel(m.id); setRecibido(""); }} aria-pressed={m.id === medioSel}>
                   <span className="medio-nombre">{m.nombre}</span>
-                  <span className="medio-monto">{pesos((restoLista > 0 ? precioMedio(restoLista, m.ajustePct) : 0) + packs * PACK.precio)}</span>
-                  <span className="medio-pct">{packs ? "el pack es solo en efectivo" : hayFeria ? "la feria es solo en efectivo" : etiquetaPct(m.ajustePct)}</span>
+                  {(() => { const alt = montoSiPaga(m); return (
+                    <>
+                      <span className="medio-monto">{pesos((alt ? alt.monto : restoLista > 0 ? precioMedio(restoLista, m.ajustePct) : 0) + packs * PACK.precio)}</span>
+                      <span className="medio-pct">{packs ? "el pack es solo en efectivo" : hayFeria ? "la feria es solo en efectivo" : alt?.conPromo ? "con la promo" : etiquetaPct(m.ajustePct)}</span>
+                    </>
+                  ); })()}
                 </button>
               ))}
             </div>
