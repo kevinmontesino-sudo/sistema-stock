@@ -8,6 +8,19 @@ import { fechaCorta, nombreSucursal, type Producto, type Traslado } from "@/lib/
 
 type Mensaje = { texto: string; mala: boolean };
 
+// Los envios de la misma prenda, del mismo origen y del mismo dia se muestran juntos (el Deposito los carga de a poco).
+type Grupo = { clave: string; id: number; envios: Traslado[]; sku: string; nombre: string; desde: string; fecha: string; cantidad: number; recibidas: number; faltantePor: string | null };
+function agrupar(lista: Traslado[]): Grupo[] {
+  const m = new Map<string, Grupo>();
+  for (const t of lista) {
+    const clave = `${t.sku}|${t.desde}|${fechaCorta(t.fecha)}`;
+    const g = m.get(clave);
+    if (g) { g.envios.push(t); g.cantidad += t.cantidad; g.recibidas += t.recibidas; g.faltantePor = g.faltantePor ?? t.faltantePor; }
+    else m.set(clave, { clave, id: t.id, envios: [t], sku: t.sku, nombre: t.nombre, desde: t.desde, fecha: t.fecha, cantidad: t.cantidad, recibidas: t.recibidas, faltantePor: t.faltantePor });
+  }
+  return [...m.values()];
+}
+
 export default function IngresoLocal() {
   const [sucursal] = useSucursal();
   const [manual, setManual] = useState("");
@@ -52,35 +65,52 @@ export default function IngresoLocal() {
     refrescar();
   }
 
-  async function recibirTodo(t: Traslado) {
-    const r = await recibirTodoElTraslado(t.id, sucursal);
-    if (!r.ok) return setMensaje({ texto: r.motivo, mala: true });
-    setMensaje({ texto: `Recibidas ${r.recepcion.recibidas} de ${t.nombre}`, mala: false });
+  async function recibirTodo(g: Grupo) {
+    let total = 0;
+    for (const t of g.envios) {
+      const r = await recibirTodoElTraslado(t.id, sucursal);
+      if (!r.ok) { refrescar(); return setMensaje({ texto: `${total ? `Se recibieron ${total}, pero ` : ""}${r.motivo}`, mala: true }); }
+      total += r.recepcion.recibidas;
+    }
+    setMensaje({ texto: `Recibidas ${total} de ${g.nombre}`, mala: false });
     refrescar();
   }
 
-  async function recibirCantidad(t: Traslado) {
-    const quedan = t.cantidad - t.recibidas;
-    const n = llegaron[t.id] === undefined || llegaron[t.id] === "" ? quedan : Number(llegaron[t.id]);
+  // Lo que llego se reparte entre los envios del grupo, del mas viejo al mas nuevo; si sobra, queda sumado al ultimo como "de mas".
+  async function recibirCantidad(g: Grupo) {
+    const quedan = g.cantidad - g.recibidas;
+    const n = llegaron[g.id] === undefined || llegaron[g.id] === "" ? quedan : Number(llegaron[g.id]);
     if (!Number.isInteger(n) || n <= 0) return setMensaje({ texto: "Escribí cuántas prendas llegaron (un número mayor a 0).", mala: true });
-    if (n > quedan && !window.confirm(`Esperábamos ${quedan} de "${t.nombre}" y estás recibiendo ${n}: ${n - quedan} de más. ¿Es correcto?`)) return;
-    const r = await recibirCantidadTraslado(t.id, sucursal, n);
-    if (!r.ok) return setMensaje({ texto: r.motivo, mala: true });
-    const x = r.recepcion;
-    setLlegaron(({ [t.id]: _quitar, ...resto }) => resto);
+    if (n > quedan && !window.confirm(`Esperábamos ${quedan} de "${g.nombre}" y estás recibiendo ${n}: ${n - quedan} de más. ¿Es correcto?`)) return;
+    let resto = n, recibidas = 0, deMas = 0;
+    const pendientesDelGrupo = g.envios.filter((t) => t.cantidad - t.recibidas > 0);
+    for (let k = 0; k < pendientesDelGrupo.length && resto > 0; k++) {
+      const t = pendientesDelGrupo[k];
+      const toma = k === pendientesDelGrupo.length - 1 ? resto : Math.min(resto, t.cantidad - t.recibidas);
+      const r = await recibirCantidadTraslado(t.id, sucursal, toma);
+      if (!r.ok) { refrescar(); return setMensaje({ texto: `${recibidas ? `Se recibieron ${recibidas}, pero ` : ""}${r.motivo}`, mala: true }); }
+      resto -= toma;
+      recibidas += r.recepcion.recibidas; deMas += r.recepcion.deMas;
+    }
+    const faltanTotal = Math.max(0, quedan - n);
+    setLlegaron(({ [g.id]: _quitar, ...resto2 }) => resto2);
     setMensaje({
-      texto: x.faltan > 0 ? `Recibiste ${x.recibidas} de ${t.nombre}. Faltan ${x.faltan}: quedan pendientes y el depósito ya lo ve. Si aparecen, ponés cuántas llegaron.`
-        : x.deMas > 0 ? `Recibidas ${x.recibidas} de ${t.nombre} y ${x.deMas} de más: quedaron sumadas al stock y se le avisa al depósito.` : `Recibidas ${x.recibidas} de ${t.nombre}. ¡Completo!`,
-      mala: x.faltan > 0 || x.deMas > 0,
+      texto: faltanTotal > 0 ? `Recibiste ${recibidas} de ${g.nombre}. Faltan ${faltanTotal}: quedan pendientes y el depósito ya lo ve. Si aparecen, ponés cuántas llegaron.`
+        : deMas > 0 ? `Recibidas ${recibidas} de ${g.nombre} y ${deMas} de más: quedaron sumadas al stock y se le avisa al depósito.` : `Recibidas ${recibidas} de ${g.nombre}. ¡Completo!`,
+      mala: faltanTotal > 0 || deMas > 0,
     });
     refrescar();
   }
 
-  async function devolver(t: Traslado) {
-    if (!window.confirm(`¿Devolver a ${nombreSucursal(t.desde)} lo que falta recibir de "${t.nombre}"?`)) return;
-    const r = await devolverEnvio(t.id);
-    if (!r.ok) return setMensaje({ texto: r.motivo, mala: true });
-    setMensaje({ texto: `Se devolvieron ${r.devolucion.devueltas} de ${t.nombre} a ${nombreSucursal(r.devolucion.a)}`, mala: false });
+  async function devolver(g: Grupo) {
+    if (!window.confirm(`¿Devolver a ${nombreSucursal(g.desde)} lo que falta recibir de "${g.nombre}"?`)) return;
+    let devueltas = 0, a = g.desde;
+    for (const t of g.envios) {
+      const r = await devolverEnvio(t.id);
+      if (!r.ok) { refrescar(); return setMensaje({ texto: `${devueltas ? `Se devolvieron ${devueltas}, pero ` : ""}${r.motivo}`, mala: true }); }
+      devueltas += r.devolucion.devueltas; a = r.devolucion.a;
+    }
+    setMensaje({ texto: `Se devolvieron ${devueltas} de ${g.nombre} a ${nombreSucursal(a)}`, mala: false });
     refrescar();
   }
 
@@ -104,8 +134,8 @@ export default function IngresoLocal() {
           <table>
             <thead><tr><th>Fecha</th><th>Prenda</th><th>Viene de</th><th className="der">Recibidas</th><th className="der">Llegaron ahora</th><th></th></tr></thead>
             <tbody>
-              {pendientes.map((t) => (
-                <tr key={t.id}>
+              {agrupar(pendientes).map((t) => (
+                <tr key={t.clave}>
                   <td>{fechaCorta(t.fecha)}</td>
                   <td>{t.nombre} <span className="interno">· {t.sku}</span></td>
                   <td>{nombreSucursal(t.desde)}</td>
