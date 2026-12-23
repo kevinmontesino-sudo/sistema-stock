@@ -31,9 +31,11 @@ s3() { # s3 METODO RUTA [args de curl...]
 
 if [ "${1:-}" = "--bajar" ]; then
   N="${2:?falta el nombre del archivo (ej. stock-2026-12-23_1106.dump.enc)}"
-  s3 GET "stock/$N" --output "$DESTINO/$N.tmp" || falla "no pude bajar $N"
-  "$SSL" enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in "$DESTINO/$N.tmp" -out "$DESTINO/${N%.enc}" -pass file:"$CONF/clave-respaldos.txt" || falla "no pude desencriptar (clave equivocada?)"
-  rm -f "$DESTINO/$N.tmp"; echo "Listo: $DESTINO/${N%.enc}"; exit 0
+  case "$N" in vps/*) RUTA="$N";; *) RUTA="stock/$N";; esac   # los del servidor estan en la carpeta vps/
+  B="$(basename "$N")"
+  s3 GET "$RUTA" --output "$DESTINO/$B.tmp" || falla "no pude bajar $N"
+  "$SSL" enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in "$DESTINO/$B.tmp" -out "$DESTINO/${B%.enc}" -pass file:"$CONF/clave-respaldos.txt" || falla "no pude desencriptar (clave equivocada?)"
+  rm -f "$DESTINO/$B.tmp"; echo "Listo: $DESTINO/${B%.enc}"; exit 0
 fi
 
 ULTIMO=$(ls -t "$DESTINO"/stock-*.dump 2>/dev/null | head -1)
