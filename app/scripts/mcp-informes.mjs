@@ -85,7 +85,7 @@ const herramientas = [
         m: { type: "integer", minimum: 1, maximum: 9, description: "nxm: cuantas paga (menor que n)." },
         pct: { type: "number", minimum: 0.5, maximum: 50, description: "porcentaje: descuento." },
         precio: { type: "integer", minimum: 1, description: "precio: pesos por prenda." },
-        descuento_efectivo: { type: "boolean", description: "Si ademas corren los descuentos por medio de pago (efectivo y transferencia). false = precio unico: se paga el precio de la promo con cualquier medio. Por defecto true en nxm/porcentaje, false en precio." },
+        descuento_efectivo: { type: "boolean", description: "Si ademas corren los descuentos por medio de pago (efectivo y transferencia). false = precio unico: se paga el precio de la promo con cualquier medio. Por defecto true en nxm/porcentaje; en precio es obligatorio. OJO: false apaga el descuento de efectivo de TODA la compra y solo se acepta si la promo entra en todas las prendas; para algunas prendas usar true con precio = precio final / 0,8 (ej. $19.990 por 2 en efectivo => 12494)." },
         medios: { type: "array", items: { type: "string", enum: ["efectivo", "transferencia", "tarjeta"] }, description: "Medios de pago con los que vale la promo (tarjeta = credito). Solo vale si TODO el pago va con alguno de ellos. Vacio = cualquiera." },
         sin_cambio: { type: "boolean", description: "true = las prendas de la promo quedan SIN CAMBIO (feria de saldos)." },
         sucursales: { type: "array", items: { type: "string", enum: ["deposito", "zelarrayan", "white", "sanlorenzo"] }, description: "Locales donde vale. Vacio = todos." },

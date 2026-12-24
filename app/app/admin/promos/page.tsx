@@ -213,7 +213,7 @@ export default function Promos() {
         </div>
         <label className="fila" style={{ gap: 8 }}>
           <input type="checkbox" checked={form.efectivo} onChange={(e) => setForm({ ...form, efectivo: e.target.checked })} />
-          <span>Además corren los descuentos por medio de pago (efectivo y transferencia). <span className="aviso">Sin tildar es precio único: se paga lo que dice la promo con cualquier medio.</span></span>
+          <span>Además corren los descuentos por medio de pago (efectivo y transferencia). <span className="aviso">Sin tildar es precio único: se paga lo que dice la promo con cualquier medio.</span>{!form.efectivo && (form.productos.length > 0 || form.tipos.length > 0 || form.manual) && <span className="aviso" style={{ display: "block", color: "#b00020" }}>Ojo: sin tildar apaga el descuento de efectivo de TODA la compra, no solo de estas prendas. Tildalo y poné de precio el valor final / 0,8 (ej. $19.990 por 2 en efectivo → $12.494 c/u).</span>}</span>
         </label>
         <label className="fila" style={{ gap: 8 }}>
           <input type="checkbox" checked={form.sinCambio} onChange={(e) => setForm({ ...form, sinCambio: e.target.checked })} />

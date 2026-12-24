@@ -71,8 +71,11 @@ export async function crearPromo(a: PromoNueva, quien: { usuarioId: number | nul
       if (!Number.isInteger(n) || n > 100) falla("El mínimo de prendas tiene que ser de 2 a 100 (ej. 12 para la docena)");
     }
   }
-  // Por defecto: el efectivo corre encima de NxM y porcentaje; en "precio" (ferias, mayorista) no.
-  const descuentoEfectivo = typeof a.descuento_efectivo === "boolean" ? a.descuento_efectivo : tipo !== "precio";
+  // Por defecto: el efectivo corre encima de NxM y porcentaje. En "precio" hay que elegir a proposito (ver la trampa mas abajo).
+  if (tipo === "precio" && typeof a.descuento_efectivo !== "boolean") {
+    falla('En una promo de "precio" tenés que decir descuento_efectivo (true o false). Si es solo para algunas prendas, usá true y poné de precio el valor final / 0,8 (ej. $19.990 por 2 en efectivo => precio 12494)');
+  }
+  const descuentoEfectivo = typeof a.descuento_efectivo === "boolean" ? a.descuento_efectivo : true;
   const sinCambio = a.sin_cambio === true;
   const sucursales = [...new Set(lista(a.sucursales, "sucursales"))];
   for (const s of sucursales) if (!LOCALES.includes(s)) falla(`Sucursal inexistente: ${s}. Opciones: ${LOCALES.join(", ")}`);
@@ -91,6 +94,11 @@ export async function crearPromo(a: PromoNueva, quien: { usuarioId: number | nul
     if (faltan.length) falla(`Producto inexistente: ${faltan.slice(0, 5).join(", ")}`);
   }
   const manual = a.manual === true;
+  // Trampa (23/12/2026): una promo SIN descuento de efectivo apaga el -20% de TODA la compra, no solo de sus prendas. Si la promo vale solo para
+  // algunas prendas, el resto del carrito pagaba precio de lista en efectivo. Por eso solo se permite cuando entran todas las prendas.
+  if (!descuentoEfectivo && (skus.length > 0 || tiposPedidos.length > 0 || manual)) {
+    falla("Una promo de precio único (sin descuento por medio de pago) apaga el descuento de efectivo de TODA la compra, no solo de esas prendas. Para algunas prendas, cargala con descuento_efectivo=true y poné de precio el valor final / 0,8 (ej. $19.990 por 2 en efectivo => precio 12494)");
+  }
   if (manual) {
     if (tipo !== "nxm" && n !== null) falla('Una promo "a mano" de porcentaje o precio no lleva mínimo de prendas');
   }

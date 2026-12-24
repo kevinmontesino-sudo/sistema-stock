@@ -95,7 +95,7 @@ export const HERRAMIENTAS = [
         m: { type: "integer", minimum: 1, maximum: 9 },
         pct: { type: "number", minimum: 0.5, maximum: 50 },
         precio: { type: "integer", minimum: 1 },
-        descuento_efectivo: { type: "boolean", description: "false = precio unico con cualquier medio." },
+        descuento_efectivo: { type: "boolean", description: "En tipo precio es obligatorio. false = precio unico con cualquier medio, pero apaga el descuento de efectivo de TODA la compra (solo vale si la promo entra en todas las prendas). Para algunas prendas: true con precio = precio final / 0,8." },
         medios: { type: "array", items: { type: "string", enum: ["efectivo", "transferencia", "tarjeta"] } },
         sin_cambio: { type: "boolean" },
         sucursales: { type: "array", items: { type: "string", enum: SUCURSALES } },
